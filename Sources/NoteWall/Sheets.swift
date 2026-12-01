@@ -292,6 +292,28 @@ struct NoteDetailSheet: View {
                         .foregroundStyle(draft.paper.ink.opacity(0.32))
                 }
                 Spacer()
+                // 0.3.21：刚验身份看完一张锁便签时，页脚出现这一个出口——
+                // 点按即永久解锁（已临时解锁分支，不再验身份），按钮随即消失。
+                if store.isTemporarilyUnlocked(draft.id) {
+                    Button {
+                        store.removeLock(draft.id) { ok in
+                            guard ok else { return }
+                            ToastCenter.shared.show("已取消锁定")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "lock.open")
+                                .font(.icon(10.5, .medium))
+                            Text("取消锁定")
+                                .font(.ui(T.captionSize))
+                        }
+                        .foregroundStyle(draft.paper.ink.opacity(0.5))
+                    }
+                    .buttonStyle(.plain).handCursor()
+                    .accessibilityLabel("取消锁定这张便签")
+                    .help("取消锁定：以后不再自动上锁")
+                    .padding(.trailing, 2)
+                }
                 Button { lockNow() } label: {
                     Image(systemName: "lock")
                         .font(.icon(10.5, .medium))
