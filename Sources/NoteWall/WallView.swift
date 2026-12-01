@@ -1087,6 +1087,8 @@ struct WallContent: View {
             onDelete: { delete(note) },
             onLock: { withAnimation { _ = store.lock(note.id) } },
             onUnlock: { unlock(note) },
+            onRemoveLock: { removeLock(note) },
+            canRemoveLock: store.canRemoveLock(note),
             onMoveToWall: { moveToWall(note.id, $0) },
             onToggleEdge: { store.toggleEdgePin(note.id) },
             isEdgePinned: store.isEdgePinned(note.id),
@@ -1131,6 +1133,8 @@ struct WallContent: View {
             onDelete: { delete(note) },
             onLock: { withAnimation { _ = store.lock(note.id) } },
             onUnlock: { unlock(note) },
+            onRemoveLock: { removeLock(note) },
+            canRemoveLock: store.canRemoveLock(note),
             onMoveToWall: { moveToWall(note.id, $0) },
             onDragBegin: { dragState.begin(note.id) },
             onToggleEdge: { store.toggleEdgePin(note.id) },
@@ -1280,6 +1284,15 @@ struct WallContent: View {
             }
             ui.editing = fresh
             ui.showDetail = true
+        }
+    }
+
+    /// 卡片菜单「取消锁定…」/「取消锁定」：不打开详情页，原地完成。
+    /// 成功弹 Toast「已取消锁定」；失败（验证取消除外）由 removeLock 内按同款口径弹提示。
+    private func removeLock(_ note: Note) {
+        store.removeLock(note.id) { ok in
+            guard ok else { return }
+            ToastCenter.shared.show("已取消锁定")
         }
     }
 
