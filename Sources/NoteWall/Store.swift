@@ -807,6 +807,14 @@ final class AppStore: ObservableObject {
         return !note.isLocked && note.hasContent && authenticator.kind.available
     }
 
+    /// 这张便签是不是「锁着但本次已临时解开」：持久仍是锁的，本次先放开。
+    func isTemporarilyUnlocked(_ id: UUID) -> Bool { unlockedThisSession.contains(id) }
+
+    /// 能不能取消锁定：锁着的、或已临时解锁的，且本机能验证身份。
+    func canRemoveLock(_ note: Note) -> Bool {
+        (note.isLocked || unlockedThisSession.contains(note.id)) && authenticator.kind.available
+    }
+
     /// 锁定是「安全方向」，不需要验身份。但解锁方式不可用时不允许锁：
     /// 否则内容会被加密进一个谁也打不开的状态，那叫数据丢失，不叫安全。
     @discardableResult
@@ -866,6 +874,70 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// 取消锁定：把「已上锁」这个持久状态去掉，此后不再自动上锁。
+    /// - 仍锁着：验一次身份（与 unlock 同款失败分流：取消静默失败，
+    ///   lockedOut / notAvailable / unknown 走同款 Toast），解密成功后按 permanent 路径解开。
+    /// - 已临时解锁（在 unlockedThisSession 里）：不验身份——内容已经打开着；
+    ///   只把它从集合里去掉、取消定时器、重排闲置计时、saveNow()。
+    /// - 从没锁过：completion(false)，什么都不做。
+    /// 不碰 updatedAt：取消锁定不是「编辑」，不打乱「最近编辑」排序。
+    func removeLock(_ id: UUID, completion: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard let n = notes.first(where: { $0.id == id }) else {
+            NSLog("NoteWall: 取消锁定拒绝：便签不存在")
+            completion(false)
+            return
+        }
+        // 已临时解锁：内容已经打开着，不再验身份
+        if unlockedThisSession.contains(id) {
+            unlockedThisSession.remove(id)
+            relockTimers[id]?.cancel()
+            relockTimers[id] = nil
+            rescheduleIdleRelock()
+            saveNow()
+            completion(true)
+            return
+        }
+        guard n.isLocked else {
+            NSLog("NoteWall: 取消锁定拒绝：便签未锁定")
+            completion(false)
+            return
+        }
+        guard let payload = n.lockPayload else {
+            NSLog("NoteWall: 取消锁定拒绝：便签无密文")
+            completion(false)
+            return
+        }
+        guard authenticator.kind.available else {
+            NSLog("NoteWall: 取消锁定拒绝：验证方式不可用")
+            completion(false)
+            return
+        }
+        authenticator.authenticateDetailed(reason: "取消锁定这张便签") { [weak self] result in
+            guard let self else { completion(false); return }
+            switch result {
+            case .success:
+                NSLog("NoteWall: 取消锁定成功")
+                completion(self.performUnlock(id, payload: payload, permanent: true))
+            case .failure(.cancelled):
+                // 用户点了取消：不弹提示，静默失败
+                NSLog("NoteWall: 取消锁定失败：用户取消")
+                completion(false)
+            case .failure(.lockedOut):
+                NSLog("NoteWall: 取消锁定失败：Touch ID 已锁定")
+                ToastCenter.shared.show("Touch ID 已锁定，请改用 Mac 登录密码再试一次")
+                completion(false)
+            case .failure(.notAvailable):
+                NSLog("NoteWall: 取消锁定失败：验证方式不可用")
+                ToastCenter.shared.show("这台 Mac 上无法验证身份（没有 Touch ID，也没设登录密码）")
+                completion(false)
+            case .failure(.unknown):
+                NSLog("NoteWall: 取消锁定失败：原因未知")
+                ToastCenter.shared.show("验证失败，请再试一次")
+                completion(false)
+            }
+        }
+    }
+
     // MARK: 解锁有效期（PRD §2.8）
 
     /// 解锁成功后按策略排一次自动上锁。「每次都要验证」不排定时——
@@ -877,6 +949,7 @@ final class AppStore: ObservableObject {
         let item = DispatchWorkItem { [weak self] in
             guard let self,
                   let i = self.notes.firstIndex(where: { $0.id == id }),
+                  self.unlockedThisSession.contains(id),
                   !self.notes[i].isLocked else { return }
             _ = self.sealNote(at: i, force: true)
         }
@@ -892,9 +965,11 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// 「每次都要验证」：关掉详情页就上锁
+    /// 「每次都要验证」：关掉详情页就上锁——只重锁本次解过锁的便签，
+    /// 从没锁过的一律不动（0.3.21：P0 修复）。
     func relockAfterViewing(_ id: UUID) {
         guard unlockPolicy == .everyTime,
+              unlockedThisSession.contains(id),
               notes.contains(where: { $0.id == id && !$0.isLocked }) else { return }
         relock(id)
     }
@@ -969,7 +1044,7 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func performUnlock(_ id: UUID, payload: String) -> Bool {
+    private func performUnlock(_ id: UUID, payload: String, permanent: Bool = false) -> Bool {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return false }
         var n = notes[i]
         do {
@@ -983,8 +1058,14 @@ final class AppStore: ObservableObject {
             n.lockPayload = nil
             n.lockedAt = nil
             notes[i] = n
-            unlockedThisSession.insert(id)
-            scheduleRelock(id)
+            if permanent {
+                // 取消锁定：不进本次集合、不排定时，此后不再自动上锁
+                relockTimers[id]?.cancel()
+                relockTimers[id] = nil
+            } else {
+                unlockedThisSession.insert(id)
+                scheduleRelock(id)
+            }
             rescheduleIdleRelock()
             saveNow()
             return true

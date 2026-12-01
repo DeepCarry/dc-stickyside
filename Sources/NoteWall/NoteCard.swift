@@ -169,6 +169,8 @@ struct NoteCard: View {
     var onDelete: () -> Void = {}
     var onLock: () -> Void = {}
     var onUnlock: () -> Void = {}
+    var onRemoveLock: () -> Void = {}
+    var canRemoveLock: Bool = false
     var onMoveToWall: (UUID) -> Void = { _ in }
     var onDragBegin: () -> Void = {}
     var onToggleEdge: () -> Void = {}
@@ -531,6 +533,13 @@ struct NoteCard: View {
         Divider()
         if note.isLocked {
             Button("解锁…", action: onUnlock)
+            Button("取消锁定…", action: onRemoveLock).disabled(!canRemoveLock)
+        } else if canRemoveLock {
+            // 已临时解锁：不用再验身份，直接永久解锁
+            Button("取消锁定", action: onRemoveLock)
+            if note.hasContent {
+                Button("锁定…", action: onLock).disabled(!canLock)
+            }
         } else if note.hasContent {
             Button("锁定…", action: onLock).disabled(!canLock)
         }
