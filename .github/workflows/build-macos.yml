@@ -74,7 +74,14 @@ jobs:
           curl -sL -o /tmp/Sparkle-2.10.1.tar.xz "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz"
           echo "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  /tmp/Sparkle-2.10.1.tar.xz" | shasum -a 256 -c -
           mkdir -p /tmp/sparkle-tools && tar -xJf /tmp/Sparkle-2.10.1.tar.xz -C /tmp/sparkle-tools
-          SIG=$(echo "$SPARKLE_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - -p "StickySide-$VER.dmg")
+          # 诊断：只打印密钥的形状（字符数、解码字节数、base64 是否合法），绝不打印密钥本身。
+          # 新格式种子应为 44 字符 / 解码 32 字节 / 合法；旧格式为 128 字符 / 解码 96 字节 / 合法。
+          KEY_TRIMMED=$(printf '%s' "$SPARKLE_PRIVATE_KEY" | tr -d ' \t\r\n')
+          KEY_CHARS=$(printf '%s' "$KEY_TRIMMED" | wc -c | tr -d ' ')
+          KEY_BYTES=$(printf '%s' "$KEY_TRIMMED" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+          printf '%s' "$KEY_TRIMMED" | base64 -d >/dev/null 2>&1 && KEY_B64_OK=yes || KEY_B64_OK=no
+          echo "sparkle key diagnostics: chars=$KEY_CHARS decoded_bytes=$KEY_BYTES base64_ok=$KEY_B64_OK (expect 44/32/yes or 128/96/yes)"
+          SIG=$(echo "$SPARKLE_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - -p "StickySide-$VER.dmg") || { echo "sign_update failed; key diagnostics above (chars=$KEY_CHARS decoded_bytes=$KEY_BYTES base64_ok=$KEY_B64_OK)"; exit 1; }
           LEN=$(stat -f%z "StickySide-$VER.dmg")
           PUBDATE=$(date -u +"%a, %d %b %Y %H:%M:%S GMT")
           cat > appcast.xml <<EOF
