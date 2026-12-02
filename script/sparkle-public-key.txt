@@ -1,0 +1,1 @@
+# TODO: paste EdDSA public key from Carry (generate_keys output) — this file is replaced wholesale when the key arrives

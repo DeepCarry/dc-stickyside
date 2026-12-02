@@ -18,6 +18,12 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 for icon in Resources/StickySideMenuBar.png Resources/StickySideMenuBar@2x.png; do
   if [ -f "$icon" ]; then cp "$icon" "$APP/Contents/Resources/"; fi
 done
+# 嵌 Sparkle.framework（plan-052 Task 3）：SPM 动态库产物在 .build/<config>/ 下。
+# 找不到就直接失败，别等启动时才报 library validation 错。
+SPARKLE_FW=".build/$CONFIG/Sparkle.framework"
+if [ ! -d "$SPARKLE_FW" ]; then echo "build.sh: 找不到 $SPARKLE_FW（Sparkle 依赖未构建）" >&2; exit 1; fi
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$SPARKLE_FW" "$APP/Contents/Frameworks/Sparkle.framework"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,12 +35,16 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>随手贴</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.3.21</string>
-  <key>CFBundleVersion</key><string>51</string>
+  <key>CFBundleShortVersionString</key><string>0.3.22</string>
+  <key>CFBundleVersion</key><string>52</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>SUFeedURL</key><string>https://github.com/DeepCarry/dc-stickyside/releases/latest/download/appcast.xml</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><false/>
+  <!-- TODO: SUPublicEDKey — paste the real EdDSA public key from Carry; never ship a placeholder value -->
 </dict>
 </plist>
 PLIST
@@ -45,5 +55,18 @@ PLIST_VER=$(grep '<key>CFBundleShortVersionString</key>' "$APP/Contents/Info.pli
 PLIST_BUILD=$(grep '<key>CFBundleVersion</key>' "$APP/Contents/Info.plist" | grep -o '<string>[^<]*' | sed 's/<[^>]*>//')
 case "$PLIST_VER" in ''|*[!0-9.]*) echo "build.sh: 版本号异常: '$PLIST_VER'" >&2; exit 1;; esac
 case "$PLIST_BUILD" in ''|*[!0-9]*) echo "build.sh: 构建号异常: '$PLIST_BUILD'" >&2; exit 1;; esac
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+# 内向外签名（plan-052 Task 3）：codesign --deep 会坏掉内嵌 XPC 服务的签名，禁用。
+# 顺序：先签 framework 内的 XPC 服务与 Updater.app，再签 framework，最后签 App 本体。
+# 框架内嵌件已实测（Sparkle 2.10.1 官方包）：Versions/B/XPCServices/{Installer,Downloader}.xpc
+# 与 Versions/B/Updater.app；glob 覆盖版本目录名变化，无匹配时守卫跳过。
+for nested in "$APP/Contents/Frameworks/Sparkle.framework"/Versions/*/XPCServices/*.xpc "$APP/Contents/Frameworks/Sparkle.framework"/Versions/*/Updater.app; do
+  [ -e "$nested" ] || continue
+  codesign --force --sign - "$nested"
+done
+codesign --force --sign - "$APP/Contents/Frameworks/Sparkle.framework"
+codesign --force --sign - "$APP/Contents/MacOS/NoteWall"
+codesign --force --sign - "$APP"
+# D1 校验：framework 与 App 的签名均须通过；--deep 递归验内嵌签名，坏了构建直接失败。
+codesign -v "$APP/Contents/Frameworks/Sparkle.framework"
+codesign -v --deep "$APP"
 echo "built: $(pwd)/$APP"

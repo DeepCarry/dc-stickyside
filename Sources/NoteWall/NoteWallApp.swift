@@ -269,6 +269,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 不接控制器、不装快捷键、不弹墙窗口。重启后的新进程会正常走一遍。
         if VaultManager.launchResolution?.isNeedsChoice == true { return }
 
+        // plan-052 Task 2 移交：eager 启动——updater 在 SPUStandardUpdaterController
+        // 创建时才启动；只在菜单/设置里 touch shared 会让自动检查永不生效，
+        // 启动时必须把控制器建好（选择器模式已在上面 return，不会建）。
+        _ = UpdateController.shared
+
         // 系统若设成「总是显示滚动条」，TextEditor 会在卡片右侧画一根直角深色竖条
         // （在深色便签上非常显眼）。逐个 NSScrollView 改成 overlay：只在滚动时浮出。
         ScrollChrome.startWatching()
@@ -398,6 +403,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .target = target
         menu.addItem(withTitle: "打开随手贴", action: #selector(openWall), keyEquivalent: "")
             .target = target
+        // plan-052 Task 4：「检查更新…」在动作组内、「设置…」分隔线上方。
+        let update = menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "")
+        update.target = target
         menu.addItem(.separator())
         // ⌘, 是 macOS 的「设置」惯例。status menu 里的快捷键只在菜单展开时生效，
         // 但这一行本身就在告诉用户：系统的那个习惯在这里也成立。
@@ -411,6 +419,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func newNote() { CaptureController.shared.show() }
     @objc private func openWall() { Self.bringWallToFront() }
+
+    /// 菜单栏里的「检查更新…」：调 Sparkle 立即检查一次（有新版弹标准提示，用户点了才装）。
+    @objc func checkForUpdates() {
+        UpdateController.shared.checkForUpdates()
+    }
 
     /// 菜单栏里的「设置…」：先把墙窗口带回前台，再让它弹设置 sheet。
     ///
