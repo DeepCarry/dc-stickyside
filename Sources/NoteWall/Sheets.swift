@@ -616,6 +616,27 @@ struct SettingsSheet: View {
                         }
                     }
 
+                    group("更新") {
+                        row("自动检查更新", subtitle: "每天最多检查一次，发现新版会先提示") {
+                            if RenderFlags.snapshot {
+                                // 快照不建 updater：离屏渲染进程没有 Info.plist，
+                                // 开关只画默认值（新安装默认开，与 SUEnableAutomaticChecks 一致）。
+                                FakeSwitch(on: true)
+                            } else {
+                                Toggle("", isOn: Binding(
+                                    get: { UpdateController.shared.automaticallyChecksForUpdates },
+                                    set: { UpdateController.shared.automaticallyChecksForUpdates = $0 }
+                                ))
+                                .toggleStyle(.switch).labelsHidden().handCursor()
+                            }
+                        }
+                        row("立即检查更新", subtitle: "现在就向更新服务器查询一次", showDivider: false) {
+                            Button("立即检查更新…") { UpdateController.shared.checkForUpdates() }
+                                .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
+                        }
+                        hint("检查时仅向更新服务器请求版本信息，不上传任何数据。")
+                    }
+
                     group("快捷键") {
                         hotkeyRow(.newNote)
                         hotkeyRow(.openWall)

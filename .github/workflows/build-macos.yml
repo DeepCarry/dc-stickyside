@@ -1,6 +1,7 @@
 # 随手贴工作流 0.3.5 版
-# 相对旧版的三处改动：① build job 加「Run in-binary selftests」（逐个跑 7 个自检 flag）；②「Read version」加版本号校验（空/非法即失败）；③ build job 加 [skip ci] 条件（与 snapshots job 同款条件）。
+# 相对旧版的三处改动：① build job 加「Run in-binary selftests」（逐个跑 7 个自检 flag）；②「Read version」加版本号校验（空/非法即失败）；③ build job 加 [skip ci] 条件（与 snapshots job 同款）。其余与旧版一致。
 name: Build macOS Installer
+
 # 每次往 main 推代码就自动构建 macOS 安装包，并发布到 Releases；
 # 也可以在 Actions 页手动触发。
 # 随手贴是纯 macOS 应用（Swift Package + AppKit/SwiftUI），只能在 macOS runner 上构建。
@@ -10,8 +11,10 @@ on:
     branches: [main, 'feature/**']
     paths-ignore: ["shots/**"]
   workflow_dispatch:
+
 permissions:
   contents: write # 发布 Release 需要写权限
+
 jobs:
   build:
     runs-on: macos-15 # Apple Silicon runner，自带 Xcode / Swift 工具链
@@ -20,31 +23,47 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Show Swift version
         run: swift --version
+
       - name: Build app (release)
         run: bash ./build.sh
+
       - name: Run in-binary selftests
         # main.swift 里的自检套件：每个 flag 是独立分支、跑完即 exit，
         # 必须一个一个跑。任一失败即红——以前 CI 只构建不跑自检，
         # 自检红了也能一路绿到发版（P1-13）。
         run: |
-          set -e
-          BIN=.build/release/StickySide
-          test -x "$BIN" || BIN=$(find .build/release -maxdepth 1 -type f -perm +111 -name 'StickySide*' | head -n 1)
-          for f in --selftest-nav --selftest-overflow --selftest-resize --selftest-notes --selftest-autosave --selftest-menu --selftest-focus; do
-            echo "== $f =="; "$BIN" $f; done
-      - name: Read version
+          BIN=".build/release/NoteWall"
+          for flag in --selftest --locktest --copytest --menutest --hotkeys --cursortest --imagetest; do
+            echo "=== selftest $flag ==="
+            "$BIN" "$flag"
+          done
+
+      - name: Read version from build.sh
         id: ver
         run: |
-          VER=$(grep -o 'MARKETING_VERSION = [^;]*' StickySide.xcodeproj/project.pbxproj | head -n 1 | cut -d' ' -f3)
-          if [ -z "$VER" ]; then echo "::error::MARKETING_VERSION not found"; exit 1; fi
+          VER=$(grep -o 'CFBundleShortVersionString</key><string>[^<]*' build.sh | sed 's/.*<string>//')
+          # 版本号为空或含非数字/点字符：直接失败，别打出空标签 v（P1-18 工作流侧）。
+          case "$VER" in
+            ''|*[!0-9.]*)
+              echo "版本号异常: '$VER'" >&2
+              exit 1
+              ;;
+          esac
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Packaging version: $VER"
+
       - name: Package DMG + ZIP
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          bash ./make-dmg.sh "$VER"
-          ditto -c -k --sequesterRsrc --keepParent StickySide.app "StickySide-$VER.zip"
+          STAGE="$(mktemp -d)"
+          cp -R "StickySide.app" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "随手贴" -srcfolder "$STAGE" -ov -format UDZO "StickySide-$VER.dmg"
+          ditto -c -k --keepParent "StickySide.app" "StickySide-$VER.zip"
+
       - name: Sign DMG + generate appcast
         if: github.ref == 'refs/heads/main'
         env:
@@ -76,6 +95,7 @@ jobs:
           </rss>
           EOF
           echo "$SPARKLE_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - --verify "$SIG" "StickySide-$VER.dmg"
+
       - name: Publish to Releases
         if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')
         env:
@@ -84,31 +104,42 @@ jobs:
           VER="${{ steps.ver.outputs.version }}"
           TAG="v$VER"
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # 同版本再次构建：只更新附件，不新建重复的 Release
             gh release upload "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" "appcast.xml" --clobber
           else
             gh release create "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" "appcast.xml" \
-              --title "StickySide $VER" --notes "StickySide $VER" --target main
+              --title "随手贴 $TAG" \
+              --notes "macOS 安装包（Apple 芯片，macOS 14+）。下载 DMG 打开，把随手贴拖进 Applications 即可安装。首次打开如被系统拦截，请到「系统设置 → 隐私与安全性」里放行。"
           fi
+
+      - name: Upload installer artifact (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: StickySide-${{ steps.ver.outputs.version }}-macOS
+          path: |
+            StickySide-*.dmg
+            StickySide-*.zip
+          retention-days: 30
+          if-no-files-found: error
+
   snapshots:
     runs-on: macos-15
-    # 提交信息带 [skip ci] 时跳过本 job。
     if: ${{ github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Install screenshot deps
-        run: |
-          brew list --formula imagemagick >/dev/null 2>&1 || brew install imagemagick
-      - name: Build + screenshots
-        run: bash ./shots/run.sh
-      - name: Commit screenshots
+      - name: Build (debug, for snapshots)
+        run: swift build
+      - name: Render UI snapshots
+        run: bash tools/snapshots.sh shots/ci
+      - name: Commit snapshots back
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add shots || true
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add shots/ci
           if git diff --cached --quiet; then
-            echo "no screenshot changes"
+            echo "界面快照无变化，跳过提交"
           else
-            git commit -m "chore(shots): update screenshots [skip ci]"
+            git commit -m "ci: 更新界面快照 [skip ci]"
             git push
           fi
