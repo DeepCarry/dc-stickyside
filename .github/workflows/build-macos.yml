@@ -64,8 +64,40 @@ jobs:
           hdiutil create -volname "随手贴" -srcfolder "$STAGE" -ov -format UDZO "StickySide-$VER.dmg"
           ditto -c -k --keepParent "StickySide.app" "StickySide-$VER.zip"
 
+      - name: Sign DMG + generate appcast
+        if: github.ref == 'refs/heads/main'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          BUILD=$(grep -o 'CFBundleVersion</key><string>[^<]*' build.sh | sed 's/.*<string>//')
+          curl -sL -o /tmp/Sparkle-2.10.1.tar.xz "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz"
+          echo "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  /tmp/Sparkle-2.10.1.tar.xz" | shasum -a 256 -c -
+          mkdir -p /tmp/sparkle-tools && tar -xJf /tmp/Sparkle-2.10.1.tar.xz -C /tmp/sparkle-tools
+          SIG=$(echo "$SPARKLE_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - -p "StickySide-$VER.dmg")
+          LEN=$(stat -f%z "StickySide-$VER.dmg")
+          PUBDATE=$(date -u +"%a, %d %b %Y %H:%M:%S GMT")
+          cat > appcast.xml <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <channel>
+              <title>随手贴 · StickySide 更新</title>
+              <link>https://github.com/DeepCarry/dc-stickyside/releases</link>
+              <description>随手贴 macOS 更新</description>
+              <language>zh-CN</language>
+              <item>
+                <title>随手贴 $VER</title>
+                <sparkle:releaseNotesLink>https://github.com/DeepCarry/dc-stickyside/releases/tag/v$VER</sparkle:releaseNotesLink>
+                <pubDate>$PUBDATE</pubDate>
+                <enclosure url="https://github.com/DeepCarry/dc-stickyside/releases/download/v$VER/StickySide-$VER.dmg" sparkle:version="$BUILD" sparkle:shortVersionString="$VER" sparkle:edSignature="$SIG" length="$LEN" type="application/octet-stream" />
+              </item>
+            </channel>
+          </rss>
+          EOF
+          echo "$SPARKLE_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - --verify "$SIG" "StickySide-$VER.dmg"
+
       - name: Publish to Releases
-        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')      
+        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -73,9 +105,9 @@ jobs:
           TAG="v$VER"
           if gh release view "$TAG" >/dev/null 2>&1; then
             # 同版本再次构建：只更新附件，不新建重复的 Release
-            gh release upload "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" --clobber
+            gh release upload "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" "appcast.xml" --clobber
           else
-            gh release create "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" \
+            gh release create "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" "appcast.xml" \
               --title "随手贴 $TAG" \
               --notes "macOS 安装包（Apple 芯片，macOS 14+）。下载 DMG 打开，把随手贴拖进 Applications 即可安装。首次打开如被系统拦截，请到「系统设置 → 隐私与安全性」里放行。"
           fi
