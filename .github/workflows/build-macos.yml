@@ -1,4 +1,4 @@
-# 随手贴工作流 0.3.5 版
+# 随手贴工作流 0.3.5 版 + 2026-12-02 签名步改临时文件传密钥（sign_update 2.10.1 不认 stdin）
 # 相对旧版的三处改动：① build job 加「Run in-binary selftests」（逐个跑 7 个自检 flag）；②「Read version」加版本号校验（空/非法即失败）；③ build job 加 [skip ci] 条件（与 snapshots job 同款）。其余与旧版一致。
 name: Build macOS Installer
 
@@ -81,7 +81,12 @@ jobs:
           KEY_BYTES=$(printf '%s' "$KEY_TRIMMED" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
           printf '%s' "$KEY_TRIMMED" | base64 -d >/dev/null 2>&1 && KEY_B64_OK=yes || KEY_B64_OK=no
           echo "sparkle key diagnostics: chars=$KEY_CHARS decoded_bytes=$KEY_BYTES base64_ok=$KEY_B64_OK (expect 44/32/yes or 128/96/yes)"
-          SIG=$(echo "$SPARKLE_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - -p "StickySide-$VER.dmg") || { echo "sign_update failed; key diagnostics above (chars=$KEY_CHARS decoded_bytes=$KEY_BYTES base64_ok=$KEY_B64_OK)"; exit 1; }
+          # sign_update 在 2.10.1 里不认 stdin 传密钥（会把密钥当文件名打开而失败，见 Run #83 第 4 次尝试日志第 40 行）；
+          # 改为把密钥写进临时文件再传路径；密钥绝不打印，步骤结束即删文件。
+          printf '%s' "$KEY_TRIMMED" > /tmp/sparkle-ed-key
+          chmod 600 /tmp/sparkle-ed-key
+          trap 'rm -f /tmp/sparkle-ed-key' EXIT
+          SIG=$(/tmp/sparkle-tools/bin/sign_update --ed-key-file /tmp/sparkle-ed-key -p "StickySide-$VER.dmg") || { echo "sign_update failed; key diagnostics above (chars=$KEY_CHARS decoded_bytes=$KEY_BYTES base64_ok=$KEY_B64_OK)"; exit 1; }
           LEN=$(stat -f%z "StickySide-$VER.dmg")
           PUBDATE=$(date -u +"%a, %d %b %Y %H:%M:%S GMT")
           cat > appcast.xml <<EOF
@@ -101,7 +106,8 @@ jobs:
             </channel>
           </rss>
           EOF
-          echo "$SPARKLE_PRIVATE_KEY" | /tmp/sparkle-tools/bin/sign_update --ed-key-file - --verify "$SIG" "StickySide-$VER.dmg"
+          /tmp/sparkle-tools/bin/sign_update --ed-key-file /tmp/sparkle-ed-key --verify "$SIG" "StickySide-$VER.dmg"
+          rm -f /tmp/sparkle-ed-key
 
       - name: Publish to Releases
         if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')
