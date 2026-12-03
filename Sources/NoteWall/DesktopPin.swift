@@ -66,7 +66,7 @@ final class DesktopPinController {
     private var cancellables = Set<AnyCancellable>()
     /// 飞入进行中的面板 id：syncPins 的普通 setFrame 路径在飞行途中不抢方向盘，
     /// 否则一轮 $notes 事件就能把飞到一半的窗口直接拽到终点、动画白做。
-    /// 动画完成（completionHandler）或面板被清掉时移除。
+    /// 动画收尾或面板被清掉时移除。
     private var flyInFlightIDs: Set<UUID> = []
     /// 本次运行里已经飞入过的面板 id——Task 5 测试的观测点：动画配没配上，
     /// 断言就看这个旗子 + 落点后的 frame，不逐帧量像素（Ruling 9）。
@@ -104,6 +104,9 @@ final class DesktopPinController {
         }
         self.store = store
         cancellables.removeAll()
+        // Published sends the initial values immediately during subscription.
+        suppressFlyIn = true
+        defer { suppressFlyIn = false }
         // @Published 在 willSet 先发新值：同步订阅里再读 store 属性还是旧值
         //（Notch 0.3.20 的 H1 同款病灶，见 Notch.swift:524-527——那次是 ON 路径
         // 被 guard 静默拦住）。所以这里不调无参 syncPins()（它读 store 旧值，
@@ -147,10 +150,7 @@ final class DesktopPinController {
                 MainActor.assumeIsolated { self?.syncPins() }
             }
         }
-        // 启动恢复不飞入（见 suppressFlyIn 的注释）。
-        suppressFlyIn = true
         syncPins()
-        suppressFlyIn = false
     }
 
     /// 按当前 desktopPins 重建窗口：一张活着的、没锁的便签一扇窗，
@@ -213,21 +213,20 @@ final class DesktopPinController {
                 if !panel.isVisible { panel.orderFront(nil) }
                 flyInAnimatedIDs.insert(pin.noteID)
                 flyInFlightIDs.insert(pin.noteID)
-                NSAnimationContext.runAnimationGroup({ ctx in
-                    ctx.duration = Self.flyInDuration
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = Self.flyInDuration
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     panel.animator().setFrame(frame, display: true)
-                }, completionHandler: { [weak self] in
-                    // M1+M3（Task 5 复查）：completion 是非隔离闭包，里面按
-                    // 文件自己的 MainActor 写法包一层 assumeIsolated（同屏幕
-                    // 变化观察者）；落旗 + toast 后再跑一次 syncPins——飞行途中
-                    // 的 frame 回写曾被 flyInFlightIDs 拦住，落点不同步就丢了。
-                    MainActor.assumeIsolated {
-                        self?.flyInFlightIDs.remove(pin.noteID)
-                        self?.showPinToast(for: pin.noteID)
-                        self?.syncPins()
-                    }
-                })
+                }
+                // AppKit's window animator may defer its completion when the host
+                // only pumps the run loop. Always settle the current panel at the
+                // deadline, using the latest saved frame and presentation state.
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.flyInDuration) { [weak self, weak panel] in
+                    guard let self, let panel, self.panels[pin.noteID] === panel,
+                          self.flyInFlightIDs.remove(pin.noteID) != nil else { return }
+                    self.syncPins()
+                    self.showPinToast(for: pin.noteID)
+                }
             } else {
                 // M7：在拖 / 缩的窗口不抢 setFrame；飞入途中的也不抢（动画自己走）。
                 if !framesInProgress.contains(pin.noteID),
@@ -250,13 +249,13 @@ final class DesktopPinController {
             // 旗子留在这里清——否则这张便签的 setFrame 永远被拦住。
             framesInProgress.remove(id)
             if let panel = panels.removeValue(forKey: id) {
-                // 必须 close()：只 orderOut 的话窗口还留在 NSApp.windows 里，
-                // 取下后桌面上看不见、窗口列表里还在，等于没取下。
-                panel.orderOut(nil)
+                // close() orders the panel out. AppKit may list it until other owners release it.
                 panel.close()
             }
         }
     }
+
+    func managesPanel(for noteID: UUID) -> Bool { panels[noteID] != nil }
 
     /// 置顶开关的唯一入口：先写 store（pin 的 alwaysOnTop），再立刻同步窗口层级。
     /// store 方法本身是空操作安全的（没钉住 / 已是目标状态时不动），这里不另做判断。
@@ -281,7 +280,7 @@ final class DesktopPinController {
     /// 钉成功后的 toast：首次钉是投屏提示（设计 §6.4“只提醒一次”），
     /// 之后每次是“已钉到桌面”。ToastCenter 一次只显示一条，所以首次钉
     /// 不另弹“已钉到桌面”——提示本身就是钉成功的反馈。
-    /// 只在飞入的 completionHandler 里调：启动恢复（suppressFlyIn）不弹，
+    /// 只在飞入收尾时调用：启动恢复（suppressFlyIn）不弹，
     /// 动画没跑完也不提前弹；0.25s 内又取下了也不弹（还钉着才算钉成功）。
     private func showPinToast(for noteID: UUID) {
         guard let store, store.isDesktopPinned(noteID) else { return }

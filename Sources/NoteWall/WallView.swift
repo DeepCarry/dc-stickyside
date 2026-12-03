@@ -1467,6 +1467,7 @@ struct PinnedNotesPopover: View {
                     }
                     .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
                     .help("把全部已钉的便签从桌面取下（便签还在墙上）")
+                    .desktopPinTestTarget("全部取下")
                 }
             }
             .padding(.bottom, rows.isEmpty ? 0 : 10)
@@ -1487,6 +1488,7 @@ struct PinnedNotesPopover: View {
                         Button("取下") { store.unpinFromDesktop(note.id) }
                             .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
                             .help("从桌面取下（便签还在墙上）")
+                            .desktopPinTestTarget("取下")
                     }
                     .padding(.vertical, 7)
                 }

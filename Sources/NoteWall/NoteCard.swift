@@ -497,7 +497,8 @@ struct NoteCard: View {
     /// 已钉住是按下态（实心图钉 + 深底），一点取下；取下 ≠ 删除，便签还在墙上。
     /// 置灰规则与详情页脚按钮同一条：钉不上去、且没什么可取下时才置灰。
     private var desktopPinButton: some View {
-        Button { onToggleDesktopPin() } label: {
+        let label = isDesktopPinned ? "从桌面取下" : "钉到桌面"
+        return Button { onToggleDesktopPin() } label: {
             Image(systemName: isDesktopPinned ? "pin.fill" : "pin")
                 .font(.icon(11, .semibold))
                 .foregroundStyle(note.paper.ink.opacity(isDesktopPinned ? 0.85 : 0.58))
@@ -506,8 +507,9 @@ struct NoteCard: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain).handCursor()
+        .desktopPinTestTarget(label, help: desktopPinHelp)
         .disabled(!canDesktopPin && !isDesktopPinned)
-        .accessibilityLabel(isDesktopPinned ? "从桌面取下" : "钉到桌面")
+        .accessibilityLabel(label)
         .help(desktopPinHelp)
     }
 

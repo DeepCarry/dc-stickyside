@@ -479,6 +479,7 @@ struct NoteDetailSheet: View {
                     .buttonStyle(PillButtonStyle(bg: draft.paper.ink.opacity(0.86),
                                                  fg: draft.paper.paper,
                                                  height: 28, hPad: 14)).handCursor()
+                    .desktopPinTestTarget("保存")
             }
             .padding(.top, 10)
         }
@@ -515,6 +516,7 @@ struct NoteDetailSheet: View {
         }
         .buttonStyle(.plain).handCursor()
         .accessibilityLabel("关闭")
+        .desktopPinTestTarget("关闭")
         .padding(14)
     }
 
