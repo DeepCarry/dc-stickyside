@@ -3,7 +3,8 @@
 set -e
 cd "$(dirname "$0")"
 CONFIG="${1:-release}"
-swift build -c "$CONFIG" --disable-sandbox
+# 打包后的 NoteWall 位于 Contents/MacOS，Sparkle 位于 Contents/Frameworks。
+swift build -c "$CONFIG" --disable-sandbox -Xlinker -rpath -Xlinker @executable_path/../Frameworks
 BIN=".build/$CONFIG/NoteWall"
 APP="StickySide.app"
 

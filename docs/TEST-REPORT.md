@@ -294,3 +294,8 @@ Run #84 在分配 macOS runner 前被取消，签名步骤未运行。用 Sparkl
 篡改拒绝、错填公钥拒绝和临时密钥清理。生产签名从已打包应用读取
 `SUPublicEDKey`，验签成功后才生成 appcast。签名工具的原始错误输出不进入 CI 日志。
 生产 secret 轮换及两版本实际升级单独验收。
+
+完整应用包的启动回归另发现 `NoteWall` 缺少指向 `Contents/Frameworks` 的
+运行库搜索路径。旧 CI 只执行编译目录中的二进制，Sparkle 在那个目录能被加载，
+但从打包后的 `.app` 启动会报 `Library not loaded`。构建时加入正确的运行库
+搜索路径，CI 改用应用包里的可执行文件跑七项自检，防止已签名的应用仍无法启动。

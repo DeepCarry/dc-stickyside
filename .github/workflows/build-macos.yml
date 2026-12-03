@@ -41,12 +41,12 @@ jobs:
       - name: Build app (release)
         run: bash ./build.sh
 
-      - name: Run in-binary selftests
+      - name: Run packaged app selftests
         # main.swift 里的自检套件：每个 flag 是独立分支、跑完即 exit，
         # 必须一个一个跑。任一失败即红——以前 CI 只构建不跑自检，
         # 自检红了也能一路绿到发版（P1-13）。
         run: |
-          BIN=".build/release/NoteWall"
+          BIN="StickySide.app/Contents/MacOS/NoteWall"
           for flag in --selftest --locktest --copytest --menutest --hotkeys --cursortest --imagetest; do
             echo "=== selftest $flag ==="
             "$BIN" "$flag"
