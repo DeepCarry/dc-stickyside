@@ -860,13 +860,13 @@ if args.contains("--desktoptest-spike") {
         print("spike desktop level=\(desktopLevel) panel level=\(panel.level.rawValue) isKeyWindow=\(isKey)")
 
         // 合成按键是否落进编辑器：先把 TextEditor 的 NSTextView 设为 firstResponder，
-        // 再发一个真实的 keyDown 事件（字符 "x"），看文本是否从 "spike" 变成 "spikeX"。
+        // 再发一个真实的 keyDown 事件（字符 "x"），看文本是否从 "spike" 变成 "spikex"。
         // 事件经 NSApp.sendEvent 路由：只有 key 窗口的 firstResponder 才会收到它，
         // 所以文本变了 = 窗口真能成为 key 并接受输入。
         var typed = false
         if let tv = findView(NSTextView.self, in: panel.contentView) {
             let madeFirst = panel.makeFirstResponder(tv)
-            // 光标显式移到文末：合成 "x" 只有插在 "spike" 末尾才会得到 "spikeX"；
+            // 光标显式移到文末：合成 "x" 只有插在 "spike" 末尾才会得到 "spikex"；
             // 不设 selection 时 caret 可能在 location 0，合成键会打出 "xspike"，
             // 让 typed 误判 false（窗口实际已成 key 且接受了输入）。
             tv.selectedRange = NSRange(location: tv.string.count, length: 0)
@@ -878,7 +878,7 @@ if args.contains("--desktoptest-spike") {
                                             isARepeat: false, keyCode: 7) {
                 NSApp.sendEvent(event)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-                typed = tv.string == "spikeX"
+                typed = tv.string == "spikex"
                 print("spike text after synthetic key: \"\(tv.string)\" typed=\(typed)")
             } else {
                 print("spike synthetic event construction failed")
