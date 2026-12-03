@@ -113,10 +113,14 @@ struct BiometricGate: Authenticating {
     var kind: AuthKind { Self.availability }
 
     static var availability: AuthKind {
-        let ctx = LAContext()
-        var err: NSError?
-        if ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) { return .touchID }
-        if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) { return .password }
+        // 每次检查新建 LAContext：同一实例连续两次 canEvaluatePolicy 的结果
+        // 在真机上并不可靠（0.3.21 报障：解锁能过、菜单却灰，疑似两次取值不一致）。
+        // 两次检查各用一个新实例；仍不可用时记一条诊断日志（仅 .none 时记，不刷屏）。
+        var bioErr: NSError?
+        if LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &bioErr) { return .touchID }
+        var pwdErr: NSError?
+        if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &pwdErr) { return .password }
+        NSLog("NoteWall: 验证方式不可用（Touch ID：\(bioErr?.localizedDescription ?? "—")；登录密码：\(pwdErr?.localizedDescription ?? "—")）")
         return .none
     }
 

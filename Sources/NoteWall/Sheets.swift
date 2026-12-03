@@ -111,7 +111,12 @@ struct NoteDetailSheet: View {
             Button { unlock() } label: { Text("解锁") }
                 .buttonStyle(PillButtonStyle(bg: draft.paper.ink.opacity(0.86),
                                              fg: draft.paper.paper, height: 30, hPad: 18)).handCursor()
-                .disabled(store.keyStale || !store.authenticator.kind.available)
+            // 0.3.23：锁着的详情页也有「取消锁定…」——验一次即永久解锁，不必先解锁查看。
+            // 按钮永不置灰（C12）：验证不可用时点按给原因，见 removeLockFromDetail()。
+            Button { removeLockFromDetail() } label: { Text("取消锁定…") }
+                .buttonStyle(GhostButtonStyle(height: 30, hPad: 18)).handCursor()
+                .accessibilityLabel("取消锁定这张便签")
+                .help("验一次身份，这张便签以后不再自动上锁")
 
             if let at = draft.lockedAt {
                 Text("锁定于 \(TimeLabel.card(at))")
@@ -125,9 +130,34 @@ struct NoteDetailSheet: View {
     }
 
     private func unlock() {
+        if store.keyStale {
+            ToastCenter.shared.show("内容已无法解密：主密钥换过了。")
+            return
+        }
+        if let reason = store.authUnavailableReason {
+            ToastCenter.shared.show(reason, seconds: 6)
+            return
+        }
         store.unlock(draft.id) { ok in
             guard ok, let fresh = store.notes.first(where: { $0.id == draft.id }) else { return }
             box.note = fresh
+        }
+    }
+
+    /// 详情页里的取消锁定（锁着的详情页 + 页脚共用）：验一次即永久解锁，
+    /// 成功后详情留在打开状态（内容已可见），Toast 带 5 秒「重新锁定」撤销。
+    /// id 先取出来：Toast 的撤销闭包在 5 秒后才跑，届时再读 draft 不稳（P1-1 同款）。
+    private func removeLockFromDetail() {
+        let id = draft.id
+        if draft.isLocked, let reason = store.authUnavailableReason {
+            ToastCenter.shared.show(reason, seconds: 6)
+            return
+        }
+        store.removeLock(id) { ok in
+            guard ok, let fresh = store.notes.first(where: { $0.id == id }) else { return }
+            box.note = fresh
+            ToastCenter.shared.show("已取消锁定", actionTitle: "重新锁定",
+                                    action: { _ = store.lock(id) }, seconds: 5)
         }
     }
 
@@ -137,6 +167,16 @@ struct NoteDetailSheet: View {
         let id = draft.id
         save()
         _ = store.lock(id)
+    }
+
+    /// 页脚锁开关「未锁定」分支：点按即上锁。空便签与密钥坏了时锁不上，
+    /// 点按要给一句话原因，不静默失败（C12 同款）。
+    private func lockFooter() {
+        guard store.canLock(draft) else {
+            ToastCenter.shared.show(draft.hasContent ? "密钥出了问题，暂时无法上锁" : "空便签不用上锁")
+            return
+        }
+        lockNow()
     }
 
     private var topBar: some View {
@@ -292,15 +332,12 @@ struct NoteDetailSheet: View {
                         .foregroundStyle(draft.paper.ink.opacity(0.32))
                 }
                 Spacer()
-                // 0.3.21：刚验身份看完一张锁便签时，页脚出现这一个出口——
-                // 点按即永久解锁（已临时解锁分支，不再验身份），按钮随即消失。
+                // 0.3.23：锁状态常驻可见、一点就切换（C12）。图标表状态（lock.open = 现在是解开的），
+                // 文字表下一步动作；完整句子放 .help。
+                //   - 本次查看中（关闭后会重新上锁）：「取消锁定」，点按即永久解锁，详情不关闭；
+                //   - 从没锁过：「未锁定」，点按即上锁（保存、关详情、上锁，同 lockNow）。
                 if store.isTemporarilyUnlocked(draft.id) {
-                    Button {
-                        store.removeLock(draft.id) { ok in
-                            guard ok else { return }
-                            ToastCenter.shared.show("已取消锁定")
-                        }
-                    } label: {
+                    Button { removeLockFromDetail() } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "lock.open")
                                 .font(.icon(10.5, .medium))
@@ -313,21 +350,21 @@ struct NoteDetailSheet: View {
                     .accessibilityLabel("取消锁定这张便签")
                     .help("取消锁定：以后不再自动上锁")
                     .padding(.trailing, 2)
-                }
-                Button { lockNow() } label: {
-                    Image(systemName: "lock")
-                        .font(.icon(10.5, .medium))
+                } else {
+                    Button { lockFooter() } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "lock.open")
+                                .font(.icon(10.5, .medium))
+                            Text("未锁定")
+                                .font(.ui(T.captionSize))
+                        }
                         .foregroundStyle(draft.paper.ink.opacity(0.5))
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(draft.paper.ink.opacity(0.07)))
-                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain).handCursor()
+                    .accessibilityLabel("锁定这张便签")
+                    .help("点按锁定这张便签（⌘⇧L，解锁要验证身份）")
+                    .padding(.trailing, 2)
                 }
-                .buttonStyle(.plain).handCursor()
-                .accessibilityLabel("锁定这张便签")
-                .help("锁定这张便签（⌘⇧L，解锁要 Touch ID）")
-                .disabled(!store.canLock(draft))
-                .opacity(store.canLock(draft) ? 1 : 0.4)
-                .padding(.trailing, 2)
                 paperTrack
                 Button { save() } label: { Text("保存") }
                     .buttonStyle(PillButtonStyle(bg: draft.paper.ink.opacity(0.86),
@@ -785,6 +822,12 @@ struct SettingsSheet: View {
                                 } message: {
                                     Text("回收站里的便签会被彻底删除，无法撤销。")
                                 }
+                        }
+                    }
+
+                    group("关于") {
+                        row("版本", subtitle: "构建号与 GitHub Release 的构建号一致，报障时照着念就行") {
+                            valueText(AppVersion.display)
                         }
                     }
                 }

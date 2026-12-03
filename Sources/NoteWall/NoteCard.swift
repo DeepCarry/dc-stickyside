@@ -170,7 +170,9 @@ struct NoteCard: View {
     var onLock: () -> Void = {}
     var onUnlock: () -> Void = {}
     var onRemoveLock: () -> Void = {}
-    var canRemoveLock: Bool = false
+    /// 这张便签是不是「锁着但本次已解开」：只决定菜单里出现「取消锁定」（无省略号）还是
+    /// 「取消锁定…」（带省略号，要验身份）。不决定能不能点——入口永不置灰（C12）。
+    var isTemporarilyUnlocked: Bool = false
     var onMoveToWall: (UUID) -> Void = { _ in }
     var onDragBegin: () -> Void = {}
     var onToggleEdge: () -> Void = {}
@@ -533,8 +535,8 @@ struct NoteCard: View {
         Divider()
         if note.isLocked {
             Button("解锁…", action: onUnlock)
-            Button("取消锁定…", action: onRemoveLock).disabled(!canRemoveLock)
-        } else if canRemoveLock {
+            Button("取消锁定…", action: onRemoveLock)   // 永不置灰：不可用时点按给原因（C12）
+        } else if isTemporarilyUnlocked {
             // 已临时解锁：不用再验身份，直接永久解锁
             Button("取消锁定", action: onRemoveLock)
             if note.hasContent {

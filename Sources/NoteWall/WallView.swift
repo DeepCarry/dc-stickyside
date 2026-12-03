@@ -1088,7 +1088,7 @@ struct WallContent: View {
             onLock: { withAnimation { _ = store.lock(note.id) } },
             onUnlock: { unlock(note) },
             onRemoveLock: { removeLock(note) },
-            canRemoveLock: store.canRemoveLock(note),
+            isTemporarilyUnlocked: store.isTemporarilyUnlocked(note.id),
             onMoveToWall: { moveToWall(note.id, $0) },
             onToggleEdge: { store.toggleEdgePin(note.id) },
             isEdgePinned: store.isEdgePinned(note.id),
@@ -1134,7 +1134,7 @@ struct WallContent: View {
             onLock: { withAnimation { _ = store.lock(note.id) } },
             onUnlock: { unlock(note) },
             onRemoveLock: { removeLock(note) },
-            canRemoveLock: store.canRemoveLock(note),
+            isTemporarilyUnlocked: store.isTemporarilyUnlocked(note.id),
             onMoveToWall: { moveToWall(note.id, $0) },
             onDragBegin: { dragState.begin(note.id) },
             onToggleEdge: { store.toggleEdgePin(note.id) },
@@ -1288,11 +1288,19 @@ struct WallContent: View {
     }
 
     /// 卡片菜单「取消锁定…」/「取消锁定」：不打开详情页，原地完成。
-    /// 成功弹 Toast「已取消锁定」；失败（验证取消除外）由 removeLock 内按同款口径弹提示。
+    /// 点按时才查验证可用性：不可用时 Toast 给原因 + 解决办法，不静默失败；
+    /// 成功弹 Toast「已取消锁定」，5 秒内可点「重新锁定」撤销（重新上锁不用验证）。
+    /// 注意：show 的签名是 show(_:actionTitle:action:seconds:)，
+    /// seconds 显式传参时闭包必须写进显式的 action: 标签，尾随闭包会被当成传给 seconds（0.3.7 教训）。
     private func removeLock(_ note: Note) {
+        if let reason = store.authUnavailableReason {
+            ToastCenter.shared.show(reason, seconds: 6)
+            return
+        }
         store.removeLock(note.id) { ok in
             guard ok else { return }
-            ToastCenter.shared.show("已取消锁定")
+            ToastCenter.shared.show("已取消锁定", actionTitle: "重新锁定",
+                                    action: { _ = store.lock(note.id) }, seconds: 5)
         }
     }
 
