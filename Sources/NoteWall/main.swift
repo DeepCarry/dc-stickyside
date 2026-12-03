@@ -799,6 +799,114 @@ if args.contains("--settingstest") {
     }
 }
 
+// MARK: - 桌面钉住 Spike（Task 0）
+//
+// 验证 kCGDesktopWindowLevel + 1 的窗口能不能成为 key 窗口、接受文字输入。
+// 探针而已，不是生产代码：生产编辑器仍是 PlainTextEditor（DEV-STANDARD §4），
+// 这里只用 SwiftUI TextEditor 作 key-focus 探针（不涉及中文输入）。
+// 只在真机上跑 `--desktoptest-spike` 时执行；结论写进设计文档 §7。
+// 本机（Linux VM）无 Swift 工具链、无 macOS，编译未验证——以 Mac 上构建为准。
+
+/// NSPanel 子类：只有 NSPanel 能 override canBecomeKey（plain NSWindow 不行）。
+/// 样式照 CapturePanel：.borderless + .nonactivatingPanel。
+final class DesktopSpikePanel: NSPanel {
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 420, height: 160),
+                   styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        // 无边框窗口开系统阴影会画方形阴影压在圆角外面（同 CapturePanel 的理由）。
+        hasShadow = false
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// 探针视图：@State 持有文本，不用 .constant——只有可变 binding 才能观测到
+/// 合成按键是否真的落进编辑器（constant binding 下打字无任何可见变化，断言不可证伪）。
+struct DesktopSpikeView: View {
+    @State private var text = "spike"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("desktop+1 spike — 在此打字")
+                .font(.system(size: 12, weight: .semibold))
+            TextEditor(text: $text)
+                .frame(height: 96)
+                .border(Color.gray.opacity(0.4))
+        }
+        .padding(12)
+        .frame(width: 420, height: 160, alignment: .topLeading)
+        .background(Color.yellow)
+    }
+}
+
+if args.contains("--desktoptest-spike") {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.regular)
+        let desktopLevel = CGWindowLevelForKey(.desktopWindow)
+        let panel = DesktopSpikePanel()
+        panel.level = NSWindow.Level(rawValue: Int(desktopLevel + 1))
+        panel.contentView = NSHostingView(rootView: DesktopSpikeView())
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+
+        let isKey = panel.isKeyWindow
+        print("spike desktop level=\(desktopLevel) panel level=\(panel.level.rawValue) isKeyWindow=\(isKey)")
+
+        // 合成按键是否落进编辑器：先把 TextEditor 的 NSTextView 设为 firstResponder，
+        // 再发一个真实的 keyDown 事件（字符 "x"），看文本是否从 "spike" 变成 "spikeX"。
+        // 事件经 NSApp.sendEvent 路由：只有 key 窗口的 firstResponder 才会收到它，
+        // 所以文本变了 = 窗口真能成为 key 并接受输入。
+        var typed = false
+        if let tv = findView(NSTextView.self, in: panel.contentView) {
+            let madeFirst = panel.makeFirstResponder(tv)
+            // 光标显式移到文末：合成 "x" 只有插在 "spike" 末尾才会得到 "spikeX"；
+            // 不设 selection 时 caret 可能在 location 0，合成键会打出 "xspike"，
+            // 让 typed 误判 false（窗口实际已成 key 且接受了输入）。
+            tv.selectedRange = NSRange(location: tv.string.count, length: 0)
+            print("spike firstResponder=\(type(of: panel.firstResponder ?? NSView())) makeFirstResponder=\(madeFirst)")
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: panel.windowNumber, context: nil,
+                                            characters: "x", charactersIgnoringModifiers: "x",
+                                            isARepeat: false, keyCode: 7) {
+                NSApp.sendEvent(event)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                typed = tv.string == "spikeX"
+                print("spike text after synthetic key: \"\(tv.string)\" typed=\(typed)")
+            } else {
+                print("spike synthetic event construction failed")
+            }
+        } else {
+            print("spike NSTextView not found")
+        }
+
+        let keyOK = isKey && typed
+        print("spike desktop+1 key=\(keyOK)")
+
+        // 截图取证：供运行者肉眼核对 (b) 桌面可见性（窗口在壁纸上是否看得见）。
+        try? FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: "shots", isDirectory: true), withIntermediateDirectories: true)
+        let sp = Process()
+        sp.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        sp.arguments = ["-x", "-l", "\(panel.windowNumber)", "shots/desktop-spike.png"]
+        try? sp.run()
+        sp.waitUntilExit()
+
+        // 停住等人工观察 (b)(c)：窗口是否被普通窗口盖住、Mission Control / 切 Space /
+        // 显示桌面时的行为。看完按 ⌃C 退出，或等 120s 后自动退出。
+        print("spike observing for 120s: check coverage by a normal window, Mission Control, other Space, Show Desktop — then Ctrl-C or wait")
+        RunLoop.main.run(until: Date().addingTimeInterval(120))
+        exit(keyOK ? 0 : 1)
+    }
+}
+
 // MARK: - 输入法组合态回归
 //
 // v0.9 的回归：占位探针每 120ms 发布一次 @Published，SwiftUI 重算整棵含
