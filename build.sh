@@ -3,7 +3,8 @@
 set -e
 cd "$(dirname "$0")"
 CONFIG="${1:-release}"
-swift build -c "$CONFIG" --disable-sandbox
+# 打包后的 NoteWall 位于 Contents/MacOS，Sparkle 位于 Contents/Frameworks。
+swift build -c "$CONFIG" --disable-sandbox -Xlinker -rpath -Xlinker @executable_path/../Frameworks
 BIN=".build/$CONFIG/NoteWall"
 APP="StickySide.app"
 
@@ -44,7 +45,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>SUFeedURL</key><string>https://github.com/DeepCarry/dc-stickyside/releases/latest/download/appcast.xml</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><false/>
-  <key>SUPublicEDKey</key><string>gx5msqS7+yv6Xz4/gAnxNbV3akO0SBKNDhcCFaJBs78=</string>
+  <key>SUPublicEDKey</key><string>EHZtmjfmOq06d5qdSFQ5clatFoqX4KcDGgN5sbFYF2w=</string>
 </dict>
 </plist>
 PLIST
