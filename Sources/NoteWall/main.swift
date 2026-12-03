@@ -1026,6 +1026,9 @@ if args.contains("--desktoptest") {
         }
         DesktopPinController.shared.attach(store: demo)
         demo.pinToDesktop(pinNote.id)
+        // 命令行二进制没有正常的 App 激活流程：不显式 activate，窗口会待在
+        // 别人后面（settingstest / spike 同款），钉住面板可能不上屏。
+        NSApp.activate(ignoringOtherApps: true)
         // $desktopPins 的订阅是同步触发的；多跑一拍 RunLoop 是保险，
         // 防止窗口创建 / 排序的投递时序让断言抢跑。
         // Task 5：新面板有 0.25s 飞入动画，0.3s 只剩 50ms 余量给 animator 落点；
@@ -1160,6 +1163,9 @@ if args.contains("--desktoptest") {
                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
         wallWin.contentView = wallHost
         wallWin.makeKeyAndOrderFront(nil)
+        // 同 Task 2：命令行二进制须显式 activate，否则托管视图的内容
+        // 可能不渲染，按钮也就找不到了（settingstest / spike 同款）。
+        NSApp.activate(ignoringOtherApps: true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         func findButton(_ root: NSView?, where matches: (NSButton) -> Bool) -> NSButton? {
             guard let root else { return nil }
@@ -1192,6 +1198,7 @@ if args.contains("--desktoptest") {
                                      styleMask: [.titled], backing: .buffered, defer: false)
         lockedCardWin.contentView = lockedCardHost
         lockedCardWin.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         if let pinButton = findButton(lockedCardWin.contentView,
                                       where: { $0.accessibilityLabel() == "钉到桌面" }) {
@@ -1229,6 +1236,7 @@ if args.contains("--desktoptest") {
                               styleMask: [.titled], backing: .buffered, defer: false)
         tapWin.contentView = tapCard(tapNote)
         tapWin.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let windowsBeforeTap = pinWindows().count
         if let pinButton = findButton(tapWin.contentView,
@@ -1283,6 +1291,7 @@ if args.contains("--desktoptest") {
                                styleMask: [.titled], backing: .buffered, defer: false)
         listWin.contentView = listHost
         listWin.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         func findButtons(_ root: NSView?, where matches: (NSButton) -> Bool) -> [NSButton] {
             guard let root else { return [] }

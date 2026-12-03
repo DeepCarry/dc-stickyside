@@ -104,20 +104,26 @@ final class DesktopPinController {
         }
         self.store = store
         cancellables.removeAll()
+        // @Published 在 willSet 先发新值：同步订阅里再读 store 属性还是旧值
+        //（Notch 0.3.20 的 H1 同款病灶，见 Notch.swift:524-527——那次是 ON 路径
+        // 被 guard 静默拦住）。所以这里不调无参 syncPins()（它读 store 旧值，
+        // 窗口总比钉住晚一步、取下也等不到下一次变化），而是把订阅发来的新值
+        // 当权威值传进去；没变的另外两项由 syncPins 读 store（那一刻没在赋值，
+        // 读到的就是新值）。
         store.$desktopPins
-            .sink { [weak self] _ in self?.syncPins() }
+            .sink { [weak self] pins in self?.syncPins(desktopPins: pins) }
             .store(in: &cancellables)
         // 墙里改 / 删 / 锁都会走 $notes：删了、锁了的便签窗口要立刻下来，
         // 不等下一轮 pin 变化（锁/删的钩子虽然已经取下 pin，但多一道订阅
         // 是同一份同步的兜底，不另外轮询）。
         store.$notes
-            .sink { [weak self] _ in self?.syncPins() }
+            .sink { [weak self] notes in self?.syncPins(notes: notes) }
             .store(in: &cancellables)
         // 外观切换（系统浅/深、设置里改）也要同步面板：attach 原来只订了
         // $desktopPins 与 $notes，外观变了 syncPins 不跑、桌面窗就停在旧外观
         //（Task 3 复查 Minor M2）。syncPins 里每轮都下发 panel.appearance。
         store.$appearance
-            .sink { [weak self] _ in self?.syncPins() }
+            .sink { [weak self] appearance in self?.syncPins(appearance: appearance) }
             .store(in: &cancellables)
         // 屏幕变化（显示器插拔 / 分辨率变）：Task 2 的 clamp 只在 syncPins 里跑，
         // 显示器拔了若没人再调 syncPins，钉住的窗口就 stranded 在看不见的地方。
@@ -151,18 +157,26 @@ final class DesktopPinController {
     /// 已有的复用，只调 frame / 层级；pin 没了的关掉。
     /// syncPins 是幂等的：同一状态调多次，窗口不动（frame 相等时不 setFrame，
     /// 已可见时不重复 orderFront），所以 $notes 每次变化都调它也无妨。
-    func syncPins() {
+    /// 三个参数是订阅发来的新值（见 attach 的注释）：传了就以它为准，
+    /// 没传才读 store——直接调 syncPins() 的调用点都不在一次属性赋值当中，
+    /// 读到的就是新值。
+    func syncPins(desktopPins freshPins: [DesktopPin]? = nil,
+                  notes freshNotes: [Note]? = nil,
+                  appearance freshAppearance: Appearance? = nil) {
         guard let store else { return }
-        let liveIDs = Set(store.notes
+        let pins = freshPins ?? store.desktopPins
+        let notes = freshNotes ?? store.notes
+        let appearance = freshAppearance ?? store.appearance
+        let liveIDs = Set(notes
             .filter { !$0.isLocked && $0.deletedAt == nil }
             .map(\.id))
         var seen = Set<UUID>()
-        for pin in store.desktopPins {
+        for pin in pins {
             // 显示时再守一次：读盘过滤（Store.load）只管落盘时，
             // 运行时锁 / 删走 store 钩子取 pin，万一有漏网的也不上桌面。
             guard liveIDs.contains(pin.noteID) else { continue }
             guard let frame = Self.clampedFrame(for: pin) else { continue }
-            guard let note = store.notes.first(where: { $0.id == pin.noteID }) else { continue }
+            guard let note = notes.first(where: { $0.id == pin.noteID }) else { continue }
             seen.insert(pin.noteID)
             let isNewPanel = panels[pin.noteID] == nil
             let panel: DesktopPinPanel
@@ -186,9 +200,9 @@ final class DesktopPinController {
                 contentStoreIDs[pin.noteID] = ObjectIdentifier(store)
             }
             // 独立面板不在主窗口的外观树里：照 CaptureController.show() 的做法，
-            // 每次同步都把 store.appearance 下发给面板，否则主窗口切浅色、
+            // 每次同步都把当前外观下发给面板，否则主窗口切浅色、
             // 桌面窗还是深色（反过来也一样）。
-            panel.appearance = store.appearance.nsAppearance
+            panel.appearance = appearance.nsAppearance
             let level: NSWindow.Level = pin.alwaysOnTop ? .floating : Self.desktopLevel
             if panel.level != level { panel.level = level }
             if isNewPanel && !suppressFlyIn && !framesInProgress.contains(pin.noteID) {
