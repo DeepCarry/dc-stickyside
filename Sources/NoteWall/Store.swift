@@ -201,8 +201,10 @@ final class AppStore: ObservableObject {
     @Published private(set) var corruptBackups: [URL] = []
     /// 存档损坏且备份也失败（磁盘满/权限问题）：启动提示改文案，不撒谎。
     @Published private(set) var corruptRebuildWithoutBackup: Bool = false
-    /// 本次运行内解过锁的便签：退出时会重新锁上，明文不留在磁盘上过夜
-    private(set) var unlockedThisSession: Set<UUID> = []
+    /// 本次运行内解过锁的便签：退出时会重新锁上，明文不留在磁盘上过夜。
+    /// 必须是 @Published（0.3.23，C13）：页脚、菜单的条件读它，不是 @Published 时
+    /// 集合变了视图也不刷新，页脚按钮就可能读到过期值。
+    @Published private(set) var unlockedThisSession: Set<UUID> = []
 
     // MARK: 撤销栈
     private var undoStack: [UndoStep] = []
@@ -810,9 +812,24 @@ final class AppStore: ObservableObject {
     /// 这张便签是不是「锁着但本次已临时解开」：持久仍是锁的，本次先放开。
     func isTemporarilyUnlocked(_ id: UUID) -> Bool { unlockedThisSession.contains(id) }
 
-    /// 能不能取消锁定：锁着的、或已临时解锁的，且本机能验证身份。
+    /// 这张便签在界面上要不要出现「取消锁定」入口：只看锁的状态，不看验证可用性。
+    /// 验证不可用时入口照样出现，点按时才告诉用户为什么不行、去哪解决——
+    /// 永远不出现「看得见但点不了、也不告诉为什么」的按钮（C12）。
+    func showsRemoveLockEntry(_ note: Note) -> Bool {
+        note.isLocked || unlockedThisSession.contains(note.id)
+    }
+
+    /// 兼容垫片：0.3.23 批 1 留，批 4 删。渲染时不再有人调它。
+    @available(*, deprecated, message: "渲染时不查验证可用性，改用 showsRemoveLockEntry + 点按时查 authUnavailableReason")
     func canRemoveLock(_ note: Note) -> Bool {
-        (note.isLocked || unlockedThisSession.contains(note.id)) && authenticator.kind.available
+        showsRemoveLockEntry(note) && authenticator.kind.available
+    }
+
+    /// 验证不可用时的原因 + 解决办法；可用时返回 nil。
+    /// 只在点按时调用，不在渲染时调用——渲染时不为这个新建 LAContext（H3/H4 的温床）。
+    var authUnavailableReason: String? {
+        authenticator.kind.available ? nil :
+        "这台 Mac 上无法验证身份（没有 Touch ID，也没设登录密码）。去「系统设置 → 触控 ID 与密码」里设置登录密码或录入指纹，就能解锁与取消锁定。"
     }
 
     /// 锁定是「安全方向」，不需要验身份。但解锁方式不可用时不允许锁：
