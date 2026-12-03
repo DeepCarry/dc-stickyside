@@ -22,15 +22,54 @@ struct NoteDetailSheet: View {
     private let original: Note
     /// save() 已写回过：onDisappear 不再重复写回（updatedAt 会被 bump 两次，排序会抖）。
     @State private var savedOnClose = false
+    /// liveSave 的防抖任务：每次改字取消上一班，350ms 后写回（见 scheduleLiveSave）。
+    @State private var liveSaveTask: Task<Void, Never>?
+    /// 桌面钉住模式：正文一改就防抖写回，不等保存/关闭（Task 3）。
+    /// 默认 false，墙里行为一点不变。
+    private let liveSave: Bool
+    /// 桌面钉住模式：宽度/高度跟窗口走，不锁死 520 宽、150 高（Task 3）。
+    /// 默认 false，墙里行为一点不变。
+    private let flexibleWidth: Bool
+    /// 桌面钉住模式传 false：窗口靠取下关闭，不靠 ×（Ruling 8）。
+    /// 默认 true，墙里行为一点不变。
+    private let showCloseButton: Bool
     var onClose: () -> Void
 
-    init(note: Note, onClose: @escaping () -> Void) {
+    init(note: Note, onClose: @escaping () -> Void,
+         liveSave: Bool = false, flexibleWidth: Bool = false, showCloseButton: Bool = true) {
         self.original = note
         _box = StateObject(wrappedValue: NoteDraftBox(note))
         self.onClose = onClose
+        self.liveSave = liveSave
+        self.flexibleWidth = flexibleWidth
+        self.showCloseButton = showCloseButton
     }
 
     private var draft: Note { box.note }
+
+    /// liveSave 的写回：防抖 350ms（与 AppStore.scheduleSave() 同一间隔），
+    /// 写 store.update（Checklist.autoComplete 同 save()），绝不调 onClose()——
+    /// 桌面窗口没有“关掉才保存”这回事，关掉是取下，不是保存。
+    /// Task 5（Task 3 Minor M3）：只把桌面敲的正文合并到 store 里最新的那份上，
+    /// 不拿整张草稿副本去覆盖——墙里同一时间改的 tag / 纸色 / 图片会被整份覆盖
+    /// 掉（桌面草稿是打开那一刻的快照，墙里的改动它看不到）。正文以外的桌面改动
+    ///（纸色 / tag）不走这条 live 路，仍由 save() / onDisappear 的整份写回负责。
+    private func scheduleLiveSave() {
+        guard liveSave, !box.note.isLocked else { return }
+        liveSaveTask?.cancel()
+        let box = box
+        let store = store
+        liveSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            var n = store.notes.first(where: { $0.id == box.note.id }) ?? box.note
+            n.text = Checklist.autoComplete(box.note.text)
+            // M5（Task 5 复查）：350ms 防抖里便签可能被锁上——写回前再查一次
+            // 新鲜的 store 副本，锁了就不写，免得合并写进已锁的便签。
+            guard !n.isLocked else { return }
+            store.update(n)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -49,13 +88,22 @@ struct NoteDetailSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 520)
+        // flexibleWidth=false 时就是今天的 .frame(width: 520)，一个像素不差；
+        // =true 时改走 min/ideal/max，让窗口缩放时详情页跟着伸缩。
+        .frame(width: flexibleWidth ? nil : 520)
+        .frame(minWidth: flexibleWidth ? 280 : nil,
+               idealWidth: flexibleWidth ? 360 : nil,
+               maxWidth: flexibleWidth ? .infinity : nil,
+               minHeight: flexibleWidth ? 200 : nil,
+               maxHeight: flexibleWidth ? .infinity : nil)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(draft.paper.paper)
         )
-        .overlay(alignment: .topTrailing) { closeButton }
+        .overlay(alignment: .topTrailing) { if showCloseButton { closeButton } }
         .background(lockShortcut)
+        // liveSave：正文一改就防抖写回（scheduleLiveSave 里 350ms 后调 store.update）。
+        .onChange(of: box.note.text) { _ in scheduleLiveSave() }
         // ⌘V 粘图是在主界面的键盘监听里做的（它才拿得到全局按键），
         // 这里把 store 里的新图同步进来——box 是独立副本，不同步就看不到刚贴的图。
         .onReceive(store.$notes) { notes in
@@ -64,6 +112,11 @@ struct NoteDetailSheet: View {
             box.note.image = fresh.image
         }
         .onDisappear {
+            // liveSave 的防抖任务必须在这里取消：面板取下后它若还挂着，
+            // 350ms 后会拿桌面草稿调 store.update，盖掉墙里同一时间的改动
+            //（Task 3 复查 Minor M4）。最后几下按键由下面的脏保存兜底，
+            // 不靠这个任务——取消放在 guard 之前，脏比较没过时也要取消。
+            liveSaveTask?.cancel()
             // ⌘K 关详情时的脏保存（P2-20）：只在草稿真改过、未锁定、且 save() 没写过时写回。
             // 详情页今天没有“关掉即保存”的路径，⌘K 关详情若不保存会丢字。
             guard !savedOnClose, !box.note.isLocked, box.note != original else { return }
@@ -179,6 +232,37 @@ struct NoteDetailSheet: View {
         lockNow()
     }
 
+    /// 页脚钉住按钮读活的 store 便签，不读草稿：草稿是打开那一刻的副本，
+    /// 墙里刚锁 / 删了它，草稿还以为能钉（Task 4）。id 不会变，动作只用 id。
+    private var liveDraft: Note? { store.notes.first(where: { $0.id == draft.id }) }
+
+    /// 与卡片按钮同一条置灰规则：钉不上去、且没什么可取下时才置灰。
+    /// 便签已被删（活便签找不到了）也置灰：没东西可钉。
+    private var desktopPinDisabled: Bool {
+        guard let live = liveDraft else { return true }
+        return !store.canDesktopPin(live) && !store.isDesktopPinned(live.id)
+    }
+
+    /// 置灰时给真原因：锁定的说锁定、空的说空，活便签找不到了说已删除，
+    /// 不拿一句假话糊过去。
+    private var desktopPinHelp: String {
+        guard let live = liveDraft else { return "这张便签已被删除" }
+        if store.isDesktopPinned(draft.id) { return "从桌面取下（便签还在墙上）" }
+        if live.isLocked { return "已锁定的便签不能钉到桌面" }
+        if !live.hasContent { return "空便签不能钉到桌面" }
+        return "钉到桌面"
+    }
+
+    /// 页脚钉住切换：已钉就取下，没钉就钉上。只改桌面状态，不关详情页。
+    private func toggleDesktopPin() {
+        let id = draft.id
+        if store.isDesktopPinned(id) {
+            store.unpinFromDesktop(id)
+        } else {
+            store.pinToDesktop(id, frame: nil, displayID: nil)
+        }
+    }
+
     private var topBar: some View {
         HStack(spacing: 8) {
             ForEach(["想法", "灵感", "待办", "资料", "参考"], id: \.self) { tag in
@@ -223,7 +307,9 @@ struct NoteDetailSheet: View {
                 .padding(.top, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 150)
+            // flexibleWidth=false 时就是今天的固定 150；=true 时只守 150 下限，
+            // 上限放开，编辑器跟着窗口长高（Task 3 (b) 验的就是这一格）。
+            .frame(minHeight: 150, maxHeight: flexibleWidth ? .infinity : 150)
         }
     }
 
@@ -242,19 +328,21 @@ struct NoteDetailSheet: View {
                     .font(.ui(15))
                     .foregroundStyle(draft.paper.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 150, alignment: .topLeading)
+                    .frame(minHeight: 150, maxHeight: flexibleWidth ? .infinity : 150,
+                           alignment: .topLeading)
                     .lineSpacing(5)
             } else {
                 EditorPlaceholder(text: "写点什么…",
                                   color: draft.paper.ink.opacity(0.3),
                                   fontSize: 15)
-                    .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 150,
+                    .frame(maxWidth: .infinity, minHeight: 150,
+                           maxHeight: flexibleWidth ? .infinity : 150,
                            alignment: .topLeading)
                     .allowsHitTesting(false)
                 PlainTextEditor(text: box.bind(\.note.text), fontSize: 15,
                                 ink: draft.paper.ink,
                                 focusOnAppear: true, focusToken: focusDetailToken)
-                    .frame(height: 150)
+                    .frame(minHeight: 150, maxHeight: flexibleWidth ? .infinity : 150)
             }
         }
     }
@@ -363,6 +451,27 @@ struct NoteDetailSheet: View {
                     .buttonStyle(.plain).handCursor()
                     .accessibilityLabel("锁定这张便签")
                     .help("点按锁定这张便签（⌘⇧L，解锁要验证身份）")
+                    .padding(.trailing, 2)
+                }
+                // 详情页里的桌面钉住入口（Task 4）：与卡片按钮同一规则——
+                // 已钉住时一点取下，取下 ≠ 删除；锁 / 空便签钉不上去，置灰并说明原因。
+                // 只在墙详情页出现（!liveSave）：桌面 liveSave 模式里取下归拖拽条上的
+                // 取下按钮管（设计 §6.3），页脚不再摆第二个取下入口。
+                // 钉 / 取都不关详情页（不调 onClose），只改桌面状态。
+                if !liveSave {
+                    Button { toggleDesktopPin() } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: store.isDesktopPinned(draft.id) ? "pin.fill" : "pin")
+                                .font(.icon(10.5, .medium))
+                            Text(store.isDesktopPinned(draft.id) ? "从桌面取下" : "钉到桌面")
+                                .font(.ui(T.captionSize))
+                        }
+                        .foregroundStyle(draft.paper.ink.opacity(0.5))
+                    }
+                    .buttonStyle(.plain).handCursor()
+                    .accessibilityLabel(store.isDesktopPinned(draft.id) ? "从桌面取下" : "钉到桌面")
+                    .help(desktopPinHelp)
+                    .disabled(desktopPinDisabled)
                     .padding(.trailing, 2)
                 }
                 paperTrack

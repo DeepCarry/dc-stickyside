@@ -70,8 +70,14 @@ struct Archive: Codable {
     /// 钉住模式下显示哪些便签，数组顺序即显示顺序。放存档而不放 Note 字段：
     /// Note 的解码牵一发动全身，存档加一个 Optional 数组才是向前兼容的改法。
     var edgePinnedIds: [UUID]? = nil
+    /// 钉到桌面的便签（桌面钉住，Task 1）：noteID + 桌面窗口 frame / 显示器 / 置顶。
+    /// Optional，见上面注释——老存档没有这一项。
+    var desktopPins: [DesktopPin]? = nil
     /// 首次提示「边缘有条」是否已展示过
     var edgeIntroduced: Bool? = nil
+    /// 首次钉到桌面时提示「投屏 / 截屏时会一同出现」是否已展示过（Task 5）。
+    /// edgeIntroduced 的同款模式：一个 Bool 旗子，不另起一套 tips 系统。
+    var desktopScreenShareTipShown: Bool? = nil
 
     // 0.3.0：侧栏三态 / 主区视图 / 整齐模式。Optional，见上面注释。
     var sidebarMode: SidebarMode? = nil
@@ -131,6 +137,15 @@ final class AppStore: ObservableObject {
     @Published private(set) var edgePinnedIds: [UUID] = [] { didSet { scheduleSave() } }
     /// 首次 Toast 只出现一次
     @Published var edgeIntroduced: Bool = false { didSet { scheduleSave() } }
+
+    /// 钉到桌面的便签（桌面钉住，Task 1）。数组顺序即钉住顺序，重启后按它恢复桌面窗口。
+    /// 和墙钉住 `Note.isPinned`（▲）无关，是独立的状态。
+    @Published var desktopPins: [DesktopPin] = [] { didSet { scheduleSave() } }
+
+    /// 首次钉到桌面时的投屏提示是否已展示过（Task 5，设计 §6.4“只提醒一次”）。
+    /// 复用 edgeIntroduced 的模式（Archive Optional + @Published + 落盘），
+    /// 不复用 edgeIntroduced 本身：那是边缘条的旗子，两张提示各记各的。
+    @Published var desktopScreenShareTipShown: Bool = false { didSet { scheduleSave() } }
 
     /// 外观（浅色 / 深色 / 跟随系统）。改完立刻作用到所有窗口，不等下次启动。
     @Published var appearance: Appearance = .system {
@@ -314,7 +329,15 @@ final class AppStore: ObservableObject {
             edgeMode = a.edgeMode ?? .recent
             edgeCount = a.edgeCount ?? 8
             edgePinnedIds = a.edgePinnedIds ?? []
+            // Task 2（Task 1 复查 Minor 5）+ Task 5（Task 2 Minor 2、Task 3 Minor M6 跟进）：
+            // 脏 pin 不进内存、也不再落盘。过滤规则见 validDesktopPins（只留 frame 完整
+            // 且有限、指向一张还活着没锁的便签、且 noteID 第一次出现的 pin）。
+            // 不按 hasContent 过滤：内容被清空后还能再写回来，钉住关系不该因此丢掉；
+            // canDesktopPin 的 hasContent 门只管「新钉」，不管已钉的存续。
+            // 显示时 syncPins() 还会再守一次（运行时锁 / 删的漏网之鱼不上桌面）。
+            desktopPins = Self.validDesktopPins(a.desktopPins ?? [], notes: notes)
             edgeIntroduced = a.edgeIntroduced ?? false
+            desktopScreenShareTipShown = a.desktopScreenShareTipShown ?? false
             sidebarMode = a.sidebarMode ?? .expanded
             viewMode = a.viewMode ?? .grid
             neatMode = a.neatMode ?? true
@@ -374,7 +397,9 @@ final class AppStore: ObservableObject {
         a.edgeMode = edgeMode
         a.edgeCount = edgeCount
         a.edgePinnedIds = edgePinnedIds.isEmpty ? nil : edgePinnedIds
+        a.desktopPins = desktopPins.isEmpty ? nil : desktopPins
         a.edgeIntroduced = edgeIntroduced
+        a.desktopScreenShareTipShown = desktopScreenShareTipShown
         a.sidebarMode = sidebarMode
         a.viewMode = viewMode
         a.neatMode = neatMode
@@ -635,12 +660,20 @@ final class AppStore: ObservableObject {
         pushUndo(UndoStep(title: "删除便签",
                           undo: { [weak self] in self?.setDeleted(id, false) },
                           redo: { [weak self] in self?.setDeleted(id, true) }))
+        // 进回收站的便签不能留在桌面上（设计 §6.2）。
+        unpinFromDesktop(id)
         saveNow()
     }
 
     private func setDeleted(_ id: UUID, _ deleted: Bool) {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
         notes[i].deletedAt = deleted ? Date() : nil
+        // 软删除进回收站的便签不能留在桌面上（设计 §6.2）。delete() 自带同款
+        // 钩子，这里补的是 undoAdd / redo 等走 setDeleted 的路径；恢复
+        // （deleted == false）不取下也不重钉，取下是单向的。
+        // unpinFromDesktop 只有真取下时才落一次盘，deletedAt 已先写回，
+        // 那次保存的数据是一致的；随后的 saveNow() 只是重复保存，无害。
+        if deleted { unpinFromDesktop(id) }
         saveNow()
     }
 
@@ -657,6 +690,8 @@ final class AppStore: ObservableObject {
             ImageStore.delete(img)
         }
         notes.remove(at: i)
+        // 彻底删除的便签不能留在桌面上。
+        unpinFromDesktop(id)
         saveNow()
     }
 
@@ -1047,6 +1082,10 @@ final class AppStore: ObservableObject {
             relockTimers[n.id]?.cancel()
             relockTimers[n.id] = nil
             ThumbCache.shared.evict(n.image)   // 内存里还留着明文缩略图就不算锁上了
+            // 锁上的便签不能留在桌面上（设计 §6.2）：上锁 = 自动取下。
+            // unpinFromDesktop 自带一次 saveNow；sealNote(save: false) 的批量
+            // 路径里这会提前落一次盘，数据已一致（notes[i] 已写回），无害。
+            unpinFromDesktop(n.id)
             if save { saveNow() }
             return true
         } catch {
@@ -1233,6 +1272,91 @@ final class AppStore: ObservableObject {
     private func setEdgePins(_ ids: [UUID]) {
         edgePinnedIds = ids
         saveNow()
+    }
+
+    // MARK: 桌面钉住（Task 1）
+
+    /// 桌面钉住的最小尺寸：标题 + 至少 3 行正文还看得清。
+    static let desktopPinMinSize = CGSize(width: 280, height: 200)
+    /// 不传 frame 时的默认位置与尺寸。
+    static let desktopPinDefaultFrame = CGRect(x: 120, y: 120, width: 360, height: 280)
+
+    func isDesktopPinned(_ id: UUID) -> Bool {
+        desktopPins.contains { $0.noteID == id }
+    }
+
+    /// 锁定的便签永远不能钉到桌面（设计 §6.2）；已删除 / 没内容的也不行。
+    /// 桌面窗口不走 Touch ID，所以锁定的内容绝不能出现在桌面上。
+    func canDesktopPin(_ note: Note) -> Bool {
+        !note.isLocked && note.deletedAt == nil && note.hasContent
+    }
+
+    /// 钉到桌面。已钉住时只更新 frame / 显示器，不重复建两条记录。
+    /// 不能钉（锁定 / 已删除 / 没内容）时是空操作，不报错。
+    func pinToDesktop(_ id: UUID, frame: CGRect? = nil, displayID: UInt32? = nil) {
+        guard let note = notes.first(where: { $0.id == id }),
+              canDesktopPin(note) else { return }
+        let f = frame ?? Self.desktopPinDefaultFrame
+        let clamped = CGRect(x: f.origin.x, y: f.origin.y,
+                             width: max(f.size.width, Self.desktopPinMinSize.width),
+                             height: max(f.size.height, Self.desktopPinMinSize.height))
+        let rect = [Double(clamped.origin.x), Double(clamped.origin.y),
+                    Double(clamped.size.width), Double(clamped.size.height)]
+        if let k = desktopPins.firstIndex(where: { $0.noteID == id }) {
+            // 重钉只更新明确传了的参数：nil 表示「不动」，不能把用户拖好的
+            // frame 打回默认、也不能把已记的 displayID 清掉。
+            if frame != nil { desktopPins[k].frame = rect }
+            if let displayID { desktopPins[k].displayID = displayID }
+        } else {
+            desktopPins.append(DesktopPin(noteID: id, frame: rect,
+                                          displayID: displayID, alwaysOnTop: false, pinnedAt: Date()))
+        }
+        saveNow()
+    }
+
+    func unpinFromDesktop(_ id: UUID) {
+        guard desktopPins.contains(where: { $0.noteID == id }) else { return }
+        desktopPins.removeAll { $0.noteID == id }
+        saveNow()
+    }
+
+    func setDesktopAlwaysOnTop(_ id: UUID, _ on: Bool) {
+        guard let k = desktopPins.firstIndex(where: { $0.noteID == id }),
+              desktopPins[k].alwaysOnTop != on else { return }
+        desktopPins[k].alwaysOnTop = on
+        saveNow()
+    }
+
+    /// 桌面窗口拖动 / 缩放后回写 frame。宽高夹到最小 280×200，位置不动。
+    func updateDesktopFrame(_ id: UUID, _ frame: CGRect, displayID: UInt32?) {
+        guard let k = desktopPins.firstIndex(where: { $0.noteID == id }) else { return }
+        desktopPins[k].frame = [Double(frame.origin.x), Double(frame.origin.y),
+                                Double(max(frame.size.width, Self.desktopPinMinSize.width)),
+                                Double(max(frame.size.height, Self.desktopPinMinSize.height))]
+        // displayID 是 nil 时不动：拖动回写只带 frame，不能把已记的显示器清掉。
+        if let displayID { desktopPins[k].displayID = displayID }
+        saveNow()
+    }
+
+    /// 读盘时过滤桌面钉住记录（Task 5，Task 2 Minor 2 + Task 3 Minor M6 跟进）：
+    /// 只留 frame 完整（[x, y, w, h]，和 captureFrame 的 count == 4 同款守卫）
+    /// 且有限、指向一张还活着没锁的便签、且 noteID 第一次出现的 pin。
+    /// 残缺的 frame、缺失 / 已删 / 已锁的指向、重复的 noteID 都在读盘时丢掉，
+    /// 下次 saveNow() 就不再写回去。
+    /// 抽成静态函数是给 --desktoptest 断言用的：NaN 进不了 JSON 文件
+    ///（编码就抛错），但能以内存值直接断言；1e999 这种溢出写法在 JSON 里合法、
+    /// 会解成 ±inf，所以 isFinite 守的是真能落盘的坏数，不只是理论上的。
+    /// guard 里 `seen.insert(...).inserted` 只有前面几项都过了才求值
+    ///（&& 短路），被前面拦下的 pin 不占名额。
+    static func validDesktopPins(_ pins: [DesktopPin], notes: [Note]) -> [DesktopPin] {
+        var seen = Set<UUID>()
+        return pins.filter { pin in
+            guard pin.frame.count == 4,
+                  pin.frame.allSatisfy(\.isFinite),
+                  notes.contains(where: { $0.id == pin.noteID && !$0.isLocked && $0.deletedAt == nil }),
+                  seen.insert(pin.noteID).inserted else { return false }
+            return true
+        }
     }
 
     // MARK: 快捷键

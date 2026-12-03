@@ -23,6 +23,12 @@ enum SelfTests {
             try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             Paths.overrideRoot = root
             func cleanup() {
+                // 先放空 0.5s：防抖保存（350ms）可能还挂着——必须在 overrideRoot
+                // 仍指着临时目录时让它落完盘，否则它会在 restore 之后写到真实存档。
+                // （Task 7：与 main.swift --desktoptest 的 I1 修复同形，纵深防御。
+                //  本块本是潜伏问题而非 live 漏洞——cleanup() 后紧跟 exit()，
+                //  进程在 350ms 防抖到期前就已结束，挂起的保存来不及执行。）
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 Paths.overrideRoot = nil
                 try? FileManager.default.removeItem(at: root)
             }

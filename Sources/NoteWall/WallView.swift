@@ -43,6 +43,8 @@ final class WallUI: ObservableObject {
     @Published var searchShowAll = false
     /// 「筛选」气泡开/关。
     @Published var showFilterPopover = false
+    /// 墙顶「已钉」弹出列表开/关（Task 4）。
+    @Published var showPinnedPopover = false
     /// 「新建便签」/ 虚线空位点一下就 +1，英雄纸的输入区抢回焦点。
     @Published var focusComposerToken: Int = 0
     /// 点「新建便签」时英雄纸描边脉冲 0.9s：焦点已在纸上时也有可见反馈。
@@ -808,11 +810,40 @@ struct WallContent: View {
             }
 
             Spacer(minLength: 6)
+            pinnedListButton
             sortMenu
             viewToggle
             modeToggle
         }
         .padding(.top, 14)
+    }
+
+    /// 墙顶「已钉」入口（设计 §5 审评 1）：常驻在排序菜单旁边，有几张钉着就写几张；
+    /// 点开列出全部已钉便签，可逐个取下 / 全部取下。没有已钉的也看得见——
+    /// 入口常驻，不藏。chip 不走 active 态：FilterChip 的 active 会画一个 ×，
+    /// 意思是「点它取消筛选」，点这里是打开列表，不是取消钉住。
+    @ViewBuilder
+    private var pinnedListButton: some View {
+        if RenderFlags.snapshot {
+            FilterChip(title: pinnedChipTitle, symbol: "pin")
+        } else {
+            Button { ui.showPinnedPopover.toggle() } label: {
+                FilterChip(title: pinnedChipTitle, symbol: "pin")
+            }
+            .buttonStyle(.plain).handCursor()
+            .help("已钉到桌面的便签")
+            .popover(isPresented: ui.bind(\.showPinnedPopover), arrowEdge: .bottom) {
+                PinnedNotesPopover()
+                    .environmentObject(store)
+            }
+        }
+    }
+
+    private var pinnedChipTitle: String {
+        // 计数与列表同源：列表行是活便签的 join（PinnedNotesPopover.pinnedNotes），
+        // 直接数 desktopPins 会把指向已删便签的脏 pin 也算进去，chip 与列表对不上。
+        let count = PinnedNotesPopover.pinnedNotes(in: store).count
+        return count == 0 ? "已钉" : "已钉 \(count)"
     }
 
     @ViewBuilder
@@ -1097,7 +1128,14 @@ struct WallContent: View {
             neat: store.neatMode,
             compact: true,
             onFavorite: { withAnimation { store.toggleFavorite(note.id) } },
-            fontScale: store.fontScale
+            fontScale: store.fontScale,
+            onToggleDesktopPin: {
+                store.isDesktopPinned(note.id)
+                    ? store.unpinFromDesktop(note.id)
+                    : store.pinToDesktop(note.id, frame: nil, displayID: nil)
+            },
+            isDesktopPinned: store.isDesktopPinned(note.id),
+            canDesktopPin: store.canDesktopPin(note)
         )
     }
 
@@ -1145,7 +1183,14 @@ struct WallContent: View {
             neat: store.neatMode,
             isNew: note.id == store.lastAddedID,
             onFavorite: { withAnimation { store.toggleFavorite(note.id) } },
-            fontScale: store.fontScale
+            fontScale: store.fontScale,
+            onToggleDesktopPin: {
+                store.isDesktopPinned(note.id)
+                    ? store.unpinFromDesktop(note.id)
+                    : store.pinToDesktop(note.id, frame: nil, displayID: nil)
+            },
+            isDesktopPinned: store.isDesktopPinned(note.id),
+            canDesktopPin: store.canDesktopPin(note)
         )
         // 卡片高度要从真实布局里量：判断「落在上半还是下半」需要它，
         // 而便签高度完全由内容决定，没有固定值可写
@@ -1388,6 +1433,80 @@ struct WallContent: View {
         store.update(updated)
         ui.editing = updated
         ToastCenter.shared.show(hadImage ? "已替换图片" : "已粘贴图片")
+    }
+}
+
+// MARK: - 已钉列表
+
+/// 墙顶「已钉」弹出列表（Task 4）：列出全部已钉便签，可逐个取下 / 全部取下。
+/// 取下 ≠ 删除，便签还在墙上。行只认还活着的便签：pin 指向的便签被删 /
+/// 找不到了就不显示（删的钩子本来就会取下，这里是第二道防线，不让脏 pin 露出来）。
+struct PinnedNotesPopover: View {
+    @EnvironmentObject private var store: AppStore
+
+    /// 列表的行模型：desktopPins 与活便签的 join。抽成静态函数，
+    /// --desktoptest 直接断言它，不复制一份 join 逻辑进测试。
+    static func pinnedNotes(in store: AppStore) -> [Note] {
+        store.desktopPins.compactMap { pin in
+            store.notes.first(where: { $0.id == pin.noteID && $0.deletedAt == nil })
+        }
+    }
+
+    private var rows: [Note] { Self.pinnedNotes(in: store) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(rows.isEmpty ? "桌面上没有钉住的便签" : "已钉到桌面（\(rows.count)）")
+                    .font(.ui(13, .semibold))
+                    .foregroundStyle(T.text)
+                Spacer()
+                if !rows.isEmpty {
+                    Button("全部取下") {
+                        for note in rows { store.unpinFromDesktop(note.id) }
+                    }
+                    .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
+                    .help("把全部已钉的便签从桌面取下（便签还在墙上）")
+                }
+            }
+            .padding(.bottom, rows.isEmpty ? 0 : 10)
+            if !rows.isEmpty {
+                Divider().overlay(T.line)
+                ForEach(rows) { note in
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(note.paper.paper)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().strokeBorder(T.line, lineWidth: 0.8))
+                        Text(pinnedTitle(note))
+                            .font(.ui(T.auxSize))
+                            .foregroundStyle(T.textDim)
+                            .lineLimit(1)
+                            .frame(maxWidth: 180, alignment: .leading)
+                        Spacer(minLength: 8)
+                        Button("取下") { store.unpinFromDesktop(note.id) }
+                            .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
+                            .help("从桌面取下（便签还在墙上）")
+                    }
+                    .padding(.vertical, 7)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+        .background(T.float)
+    }
+
+    /// 行标题与墙上胶囊同款读法（WallContent.capsuleTitle）：首行 / 图片 / 空。
+    /// 锁定的便签不露内容——列表里理论上不会出现（锁了会自动取下），
+    /// 万一出现也只显示「已锁定的便签」。
+    private func pinnedTitle(_ note: Note) -> String {
+        if note.isLocked { return "已锁定的便签" }
+        let line = note.text.components(separatedBy: "\n")
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? ""
+        if !line.isEmpty { return line }
+        if note.image != nil { return "图片便签" }
+        return "空便签"
     }
 }
 

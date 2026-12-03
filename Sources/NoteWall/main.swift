@@ -907,6 +907,716 @@ if args.contains("--desktoptest-spike") {
     }
 }
 
+// MARK: - 桌面钉住自测（Task 1 起）
+//
+// --desktoptest：钉住状态、存档往返、锁/删自动取下。Tasks 2–6 往同一分支追加断言，
+// 只加不改写。Linux VM 无 Swift 工具链、无 macOS，编译未验证——以 Mac 构建/CI 为准。
+if args.contains("--desktoptest") {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        var failures = 0
+        func check(_ name: String, _ ok: Bool) {
+            print(ok ? "✓ \(name)" : "✗ \(name)")
+            if !ok { failures += 1 }
+        }
+
+        // (a) demo 店的便签能钉住；落盘店 saveNow() 后重读，钉住还在。
+        let demo = AppStore.demo()
+        // 锁定 fixture 不依赖 demo() 自带的锁：CI 上没有生物识别时真实
+        // BiometricGate 的 kind 是 .none，demo() 里的 lock 会静默失败，
+        // (c) 拿不到锁定的便签。TestAuthenticator 的 kind 固定是 .touchID，
+        // lock 的 available 门恒过，fixture 一定能锁上。
+        demo.authenticator = TestAuthenticator(allow: true)
+        guard let demoNote = demo.notes.first(where: { $0.hasContent && !$0.isLocked }) else {
+            check("demo 里有可钉的便签", false)
+            exit(1)
+        }
+        check("可钉的便签 canDesktopPin == true", demo.canDesktopPin(demoNote))
+        demo.pinToDesktop(demoNote.id)
+        check("pinToDesktop 后 isDesktopPinned == true", demo.isDesktopPinned(demoNote.id))
+        check("钉住后 desktopPins 里只有这一张", demo.desktopPins.count == 1)
+        check("默认 frame 是 360×280 @ (120,120)",
+              demo.desktopPins.first?.frame == [120, 120, 360, 280])
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notewall-desktoptest-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        Paths.overrideRoot = root
+        func cleanup() {
+            // 先放空 0.5s：防抖保存（350ms）可能还挂着——必须在 overrideRoot
+            // 仍指着临时目录时让它落完盘，否则它会在 restore 之后写到真实存档。
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            Paths.overrideRoot = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        let store = AppStore()
+        guard let note = store.add(text: "钉住测试", paper: .yellow, tag: "测试") else {
+            check("落盘店能新建便签", false)
+            cleanup()
+            exit(1)
+        }
+        store.pinToDesktop(note.id)
+        store.saveNow()
+        let reloaded = AppStore()
+        check("saveNow() 后重读，钉住还在", reloaded.isDesktopPinned(note.id))
+        check("重读的 frame 还是默认 360×280",
+              reloaded.desktopPins.first(where: { $0.noteID == note.id })?.frame == [120, 120, 360, 280])
+
+        // 钉住后再改置顶 / frame / 取下
+        reloaded.setDesktopAlwaysOnTop(note.id, true)
+        check("setDesktopAlwaysOnTop(true) 生效",
+              reloaded.desktopPins.first(where: { $0.noteID == note.id })?.alwaysOnTop == true)
+        reloaded.updateDesktopFrame(note.id, CGRect(x: 10, y: 20, width: 100, height: 50), displayID: nil)
+        check("updateDesktopFrame 把宽高夹到最小 280×200",
+              reloaded.desktopPins.first(where: { $0.noteID == note.id })?.frame == [10, 20, 280, 200])
+        reloaded.unpinFromDesktop(note.id)
+        check("unpinFromDesktop 后不再钉住", !reloaded.isDesktopPinned(note.id))
+        check("取下后 desktopPins 为空", reloaded.desktopPins.isEmpty)
+        // 取下最后一张后落盘的存档里不应再有 desktopPins 这个 key
+        //（saveNow() 里空数组记 nil，合成编码会省掉 nil 字段）。
+        let diskAfterUnpin = (try? String(contentsOf: Paths.storeFile, encoding: .utf8)) ?? ""
+        check("取下后落盘的存档里没有 desktopPins 字段", !diskAfterUnpin.contains("desktopPins"))
+        cleanup()
+
+        // (b) 没有 desktopPins 字段的老存档仍能解码
+        let legacyJSON = """
+        {"version":2,"notes":[],"walls":[],"sortMode":"newest","contentFilter":"all",\
+        "didSeed":true,"lockEnabled":false,"checkCountVisible":true}
+        """.data(using: .utf8)!
+        let legacy = try? JSONDecoder.archive.decode(Archive.self, from: legacyJSON)
+        check("没有 desktopPins 字段的老存档能解码", legacy != nil)
+        check("老存档的 desktopPins 是 nil", legacy?.desktopPins == nil)
+        // 带 desktopPins 的存档往返
+        var pinArchive = Archive()
+        pinArchive.desktopPins = [DesktopPin(noteID: demoNote.id, frame: [120, 120, 360, 280],
+                                             displayID: nil, alwaysOnTop: false, pinnedAt: Date())]
+        if let data = try? JSONEncoder.archive.encode(pinArchive),
+           let back = try? JSONDecoder.archive.decode(Archive.self, from: data) {
+            check("desktopPins 写进存档能读回",
+                  back.desktopPins?.first?.noteID == demoNote.id
+                    && back.desktopPins?.first?.frame == [120, 120, 360, 280])
+        } else {
+            check("desktopPins 写进存档能读回", false)
+        }
+
+        // (c) 锁定的便签不能钉；删了也会取下。锁后自动取下（sealNote 钩子）
+        // 不在这里验：--locktest 覆盖锁定路径，Task 6 再补锁后取下的断言。
+        guard let fixture = demo.add(text: "锁定测试", paper: .yellow, tag: "测试") else {
+            check("能新建锁定测试用的便签", false)
+            exit(1)
+        }
+        check("锁定 fixture 成功", demo.lock(fixture.id))
+        guard let locked = demo.notes.first(where: { $0.id == fixture.id && $0.isLocked }) else {
+            check("fixture 已锁定", false)
+            exit(1)
+        }
+        check("canDesktopPin(锁定的便签) == false", !demo.canDesktopPin(locked))
+        demo.pinToDesktop(locked.id)
+        check("pinToDesktop(锁定的便签) 是空操作", !demo.isDesktopPinned(locked.id))
+        // 删：demo 店是内存店，delete 只改状态不落盘，正好验「删了就取下」
+        demo.delete(demoNote.id)
+        check("删除后自动从桌面取下", !demo.isDesktopPinned(demoNote.id))
+
+        // Task 2：窗口管理器——一张钉住的便签一个桌面窗口。
+        // 控制器是单例：本进程里只 attach 一次，测完取下，窗口随之关闭。
+        NSApp.setActivationPolicy(.regular)
+        guard let pinNote = demo.add(text: "桌面钉住窗口测试", paper: .yellow, tag: "测试") else {
+            check("能新建桌面窗口测试用的便签", false)
+            exit(1)
+        }
+        DesktopPinController.shared.attach(store: demo)
+        demo.pinToDesktop(pinNote.id)
+        // $desktopPins 的订阅是同步触发的；多跑一拍 RunLoop 是保险，
+        // 防止窗口创建 / 排序的投递时序让断言抢跑。
+        // Task 5：新面板有 0.25s 飞入动画，0.3s 只剩 50ms 余量给 animator 落点；
+        // 放到 0.6s——下面断言的是落点后的 frame，不是飞行途中的某一帧。
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow) + 1))
+        func pinWindows() -> [NSWindow] { NSApp.windows.filter { $0 is DesktopPinPanel } }
+        // (a) 钉住后 NSApp.windows 里有一个可见窗口，层级桌面+1，frame 等于保存的 frame
+        check("(a) pin 后 NSApp.windows 里有一个桌面钉住窗口", pinWindows().count == 1)
+        if let w = pinWindows().first {
+            check("(a) 钉住窗口可见", w.isVisible)
+            check("(a) 钉住窗口在桌面+1 层", w.level == desktopLevel)
+            check("(a) 钉住窗口 frame 等于保存的 frame",
+                  w.frame == AppStore.desktopPinDefaultFrame)
+        } else {
+            check("(a) 钉住窗口可见", false)
+            check("(a) 钉住窗口在桌面+1 层", false)
+            check("(a) 钉住窗口 frame 等于保存的 frame", false)
+        }
+        // (b) 置顶切到 .floating，取消置顶回到桌面+1
+        DesktopPinController.shared.setAlwaysOnTop(pinNote.id, true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check("(b) setAlwaysOnTop(true) 后窗口升到 .floating",
+              pinWindows().first?.level == .floating)
+        DesktopPinController.shared.setAlwaysOnTop(pinNote.id, false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check("(b) setAlwaysOnTop(false) 后窗口回到桌面+1",
+              pinWindows().first?.level == desktopLevel)
+        // (c) 取下后窗口关闭，从 NSApp.windows 里消失
+        demo.unpinFromDesktop(pinNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check("(c) unpin 后桌面钉住窗口从 NSApp.windows 里消失", pinWindows().isEmpty)
+
+        // Task 3：桌面详情页——liveSave 实时保存 + flexibleWidth 自适应高度，
+        // 墙里默认 NoteDetailSheet 行为不变。
+        // (a) live save：钉一张便签，在桌面编辑器里敲一个字，1 秒内 store 里
+        // 的正文就变了，且全程没点保存/关闭（面板写回后还可见）。
+        guard let liveNote = demo.add(text: "桌面实时保存测试", paper: .yellow, tag: "测试") else {
+            check("能新建 liveSave 测试用的便签", false)
+            exit(1)
+        }
+        demo.pinToDesktop(liveNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        if let panel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == liveNote.id }),
+           let tv = findView(NSTextView.self, in: panel.contentView) {
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            let madeFirst = panel.makeFirstResponder(tv)
+            tv.selectedRange = NSRange(location: tv.string.count, length: 0)
+            check("(a) liveSave：桌面编辑器能拿到第一响应者", madeFirst)
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: panel.windowNumber, context: nil,
+                                            characters: "x", charactersIgnoringModifiers: "x",
+                                            isARepeat: false, keyCode: 7) {
+                NSApp.sendEvent(event)
+                // 350ms 防抖 + 写回：等满 1 秒再验（计划：1 秒内写回）。
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+                let after = demo.notes.first(where: { $0.id == liveNote.id })?.text ?? ""
+                check("(a) liveSave：敲字后 1 秒内 store.update 已写回（未点保存/关闭）",
+                      after == "桌面实时保存测试x")
+                // 注意：这里不能只断言 panel.isVisible——onClose 是 {}，面板
+                // 不管怎样都可见，那个断言是空的（Task 3 复查 Minor M1）。
+                // 改断言编辑器仍是第一响应者：若写回关了面板/重建了内容，
+                // firstResponder 早就不是这支 NSTextView 了。
+                check("(a) liveSave：写回后编辑器仍是第一响应者（未因保存而关闭/重建）",
+                      panel.firstResponder === tv)
+            } else {
+                check("(a) liveSave：合成按键事件构造成功", false)
+            }
+        } else {
+            check("(a) liveSave：找到桌面编辑器的 NSTextView", false)
+        }
+        // (b) flexible height：窗口从 280 长到 500，编辑器跟着长高，
+        // 不是 Sheets.swift 里写死的 150。量 PlainTextScrollView 的 frame——
+        // min/maxHeight 修饰符挂在 PlainTextEditor（即这个 ScrollView）上；
+        // 它里面的 NSTextView 是内容驱动高度（isVerticallyResizable + 容器高
+        // 无限大，Bindings.swift），量它量错了视图（Task 3 复查 I2）。
+        if let panel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == liveNote.id }) {
+            panel.setFrame(CGRect(x: panel.frame.origin.x, y: panel.frame.origin.y,
+                                  width: 360, height: 280), display: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            let h280 = findView(PlainTextScrollView.self, in: panel.contentView)?.frame.height ?? 0
+            panel.setFrame(CGRect(x: panel.frame.origin.x, y: panel.frame.origin.y,
+                                  width: 360, height: 500), display: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            let h500 = findView(PlainTextScrollView.self, in: panel.contentView)?.frame.height ?? 0
+            check("(b) flexibleWidth：窗口 280→500 时编辑器长高（\(Int(h280))→\(Int(h500))）",
+                  h500 > h280)
+        } else {
+            check("(b) flexibleWidth：找到 liveSave 测试的面板", false)
+        }
+        // (d) resize frame 数学：往下拉长高、顶边不动；往上拉缩短、顶边不动；
+        // 夹到下限时顶边仍不动（Task 3 复查 Blocker B1：旧算法往下拉是缩短、
+        // 顶边跟着动，手柄脱离光标）。手势本身无法在测试里直接驱动，
+        // 这里断言手势调的同一个静态函数，frame 方向就是手势方向。
+        let rStart = CGRect(x: 100, y: 200, width: 360, height: 300)
+        let rDown = PinnedNoteView.resizedFrame(start: rStart,
+                                                translation: CGSize(width: 40, height: 50))
+        check("(d) resize：往右下拖 40/50 时宽+40、高+50、顶边不动",
+              rDown.width == 400 && rDown.height == 350 && rDown.maxY == rStart.maxY)
+        let rUp = PinnedNoteView.resizedFrame(start: rStart,
+                                              translation: CGSize(width: 0, height: -80))
+        check("(d) resize：往上拖 80 时高-80、顶边不动",
+              rUp.height == 220 && rUp.maxY == rStart.maxY
+                && rUp.origin.y == rStart.origin.y + 80)
+        let rClamp = PinnedNoteView.resizedFrame(start: rStart,
+                                                 translation: CGSize(width: -500, height: -500))
+        check("(d) resize：夹到 280×200 下限时顶边仍不动",
+              rClamp.width == 280 && rClamp.height == 200 && rClamp.maxY == rStart.maxY)
+        // (e) 拖拽层铺满顶栏：裸 NSViewRepresentable 不保证占满 ZStack，
+        // 没尺寸的拖拽层等于顶栏大半区域拖不动（Task 3 复查 Blocker B2）。
+        if let panel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == liveNote.id }),
+           let drag = findView(DesktopDragHandleView.DesktopDragHandleNSView.self,
+                               in: panel.contentView) {
+            check("(e) 拖拽层铺满顶栏（宽 = 窗宽，高 = 28）",
+                  abs(drag.frame.width - panel.frame.width) < 1.0
+                    && abs(drag.frame.height - 28) < 0.5)
+        } else {
+            check("(e) 找到顶栏拖拽层 NSView", false)
+        }
+        demo.unpinFromDesktop(liveNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // (c) 墙里默认参数的 NoteDetailSheet 不变：宽 520，保存按钮与关闭按钮都在。
+        // fittingSize 读固定 .frame(width: 520) 的理想宽；按钮在真实窗口里现找，
+        // 只认标题 / accessibilityLabel，不认结构位置。
+        let wallHost = NSHostingView(rootView: NoteDetailSheet(note: liveNote, onClose: {})
+            .environmentObject(demo))
+        check("(c) 墙里默认 NoteDetailSheet 仍宽 520", wallHost.fittingSize.width == 520)
+        let wallWin = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 480),
+                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        wallWin.contentView = wallHost
+        wallWin.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        func findButton(_ root: NSView?, where matches: (NSButton) -> Bool) -> NSButton? {
+            guard let root else { return nil }
+            if let b = root as? NSButton, matches(b) { return b }
+            for sub in root.subviews { if let hit = findButton(sub, where: matches) { return hit } }
+            return nil
+        }
+        check("(c) 墙里默认 NoteDetailSheet 仍有「保存」按钮",
+              findButton(wallWin.contentView) { $0.title == "保存" } != nil)
+        check("(c) 墙里默认 NoteDetailSheet 仍有关闭按钮",
+              findButton(wallWin.contentView) { $0.accessibilityLabel() == "关闭" } != nil)
+        wallWin.close()
+
+        // Task 4：墙入口——卡片钉住按钮、详情页脚按钮、「已钉」列表。
+        // 没有现成的 SwiftUI 点按 harness：能真实点按的是 AppKit 层——
+        // 下面用 NSHostingView 挂真实卡片/列表，NSButton.performClick(nil)
+        // 就是一次真实点按；点按后 WallView 会怎样重算，这里用重挂
+        // （isDesktopPinned 取 store 的新值）来模拟 @Published 驱动的重算，
+        // 与 WallView 收到 $desktopPins 后重建 NoteCard 是同一条路。
+        // 测不到的部分（glyph 的样子、popover 的弹出）记在 task-4-report 里，
+        // 不伪装成已验；详情页脚按钮与卡片按钮调的是同一个 store 方法，
+        // 页脚只多一个 disabled 规则，见 (a) 的同款断言。
+        // (a) 锁定的便签：卡片钉住按钮置灰并带原因。canDesktopPin(锁定的便签)
+        // == false 本身已在 Task 1 (c) 断言过，这里不再重复断言谓词
+        //（Task 6 整理：删重复断言，不弱化——下面按钮置灰的断言走的
+        // 就是同一个 canDesktopPin 值）。
+        let lockedCardHost = NSHostingView(rootView: NoteCard(
+            note: locked, canDesktopPin: demo.canDesktopPin(locked)))
+        let lockedCardWin = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        lockedCardWin.contentView = lockedCardHost
+        lockedCardWin.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        if let pinButton = findButton(lockedCardWin.contentView,
+                                      { $0.accessibilityLabel() == "钉到桌面" }) {
+            check("Task 4 (a) 锁定便签的卡片钉住按钮置灰", !pinButton.isEnabled)
+            check("Task 4 (a) 置灰按钮带原因「已锁定的便签不能钉到桌面」",
+                  pinButton.toolTip == "已锁定的便签不能钉到桌面")
+        } else {
+            check("Task 4 (a) 找到锁定便签卡片上的「钉到桌面」按钮", false)
+            check("Task 4 (a) 锁定便签的卡片钉住按钮置灰", false)
+            check("Task 4 (a) 置灰按钮带原因「已锁定的便签不能钉到桌面」", false)
+        }
+        lockedCardWin.close()
+        // (b) 点卡片钉住按钮：调 pinToDesktop，按钮切到按下态。
+        guard let tapNote = demo.add(text: "点按钉住测试", paper: .yellow, tag: "测试") else {
+            check("能新建点按测试用的便签", false)
+            exit(1)
+        }
+        // 与 WallView.cardBody 同款接线：回调里按 store 的现态钉/取。
+        func tapCard(_ note: Note) -> NSHostingView<NoteCard> {
+            NSHostingView(rootView: NoteCard(
+                note: note,
+                onToggleDesktopPin: {
+                    demo.isDesktopPinned(note.id)
+                        ? demo.unpinFromDesktop(note.id)
+                        : demo.pinToDesktop(note.id, frame: nil, displayID: nil)
+                },
+                isDesktopPinned: demo.isDesktopPinned(note.id),
+                canDesktopPin: demo.canDesktopPin(note)))
+        }
+        let tapWin = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        tapWin.contentView = tapCard(tapNote)
+        tapWin.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        let windowsBeforeTap = pinWindows().count
+        if let pinButton = findButton(tapWin.contentView,
+                                      { $0.accessibilityLabel() == "钉到桌面" }) {
+            pinButton.performClick(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            check("Task 4 (b) 点卡片钉住按钮后 store 里钉上了", demo.isDesktopPinned(tapNote.id))
+            check("Task 4 (b) 点按后桌面上多了一扇钉住窗口",
+                  pinWindows().count == windowsBeforeTap + 1)
+        } else {
+            check("Task 4 (b) 找到卡片上的「钉到桌面」按钮", false)
+            check("Task 4 (b) 点卡片钉住按钮后 store 里钉上了", false)
+            check("Task 4 (b) 点按后桌面上多了一扇钉住窗口", false)
+        }
+        // 按下态：WallView 收到 $desktopPins 后用新值重建 NoteCard；
+        // 这里重挂同一张卡片（isDesktopPinned 取 store 的新值），
+        // 断言按钮的无障碍标签与图钉状态一起切到「从桌面取下」。
+        // 图钉 glyph 本身（pin → pin.fill）由同一个 isDesktopPinned 参数驱动，
+        // 断言的是这个参数的可见出口；真机上 glyph 的样子由 Task 6 目验。
+        tapWin.contentView = tapCard(tapNote)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        check("Task 4 (b) 钉上后按钮切到按下态「从桌面取下」",
+              findButton(tapWin.contentView,
+                         { $0.accessibilityLabel() == "从桌面取下" }) != nil)
+        tapWin.close()
+        // (b) 的便签在这里就取下：(c) 断言「已钉」列表恰好是 listA/listB，
+        // 留着它会把列表污染成三张，(c) 的精确断言与「全部取下后没有钉住窗口」
+        // 必败。收尾那行 unpinFromDesktop(tapNote.id) 于是成了无害的 no-op
+        // （Store.unpinFromDesktop 本身对未钉的 id 直接 return），留着当兜底。
+        demo.unpinFromDesktop(tapNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        // (c) 「已钉」列表：内容恰好是已钉的活便签；从列表取下，桌面窗口跟着关。
+        guard let listA = demo.add(text: "已钉列表甲", paper: .yellow, tag: "测试"),
+              let listB = demo.add(text: "已钉列表乙", paper: .yellow, tag: "测试") else {
+            check("能新建已钉列表测试用的便签", false)
+            exit(1)
+        }
+        demo.pinToDesktop(listA.id)
+        demo.pinToDesktop(listB.id)
+        // 指向已删便签的脏 pin 不进列表：列表只认还活着的便签。
+        let bogusPinID = UUID()
+        demo.desktopPins.append(DesktopPin(noteID: bogusPinID, frame: [120, 120, 360, 280],
+                                           displayID: nil, alwaysOnTop: false, pinnedAt: Date()))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let rowIDs = PinnedNotesPopover.pinnedNotes(in: demo).map(\.id)
+        check("Task 4 (c) 已钉列表恰好是两张已钉的便签",
+              Set(rowIDs) == Set([listA.id, listB.id]))
+        check("Task 4 (c) 列表不含指向已删便签的脏 pin", rowIDs.count == 2)
+        // 列表视图本身也挂出来验：每行一个「取下」，点一行，那张的窗口就关。
+        let listHost = NSHostingView(rootView: PinnedNotesPopover().environmentObject(demo))
+        let listWin = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 300),
+                               styleMask: [.titled], backing: .buffered, defer: false)
+        listWin.contentView = listHost
+        listWin.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        func findButtons(_ root: NSView?, where matches: (NSButton) -> Bool) -> [NSButton] {
+            guard let root else { return [] }
+            var out: [NSButton] = []
+            if let b = root as? NSButton, matches(b) { out.append(b) }
+            for sub in root.subviews { out += findButtons(sub, where: matches) }
+            return out
+        }
+        let unpinButtons = findButtons(listWin.contentView) { $0.title == "取下" }
+        check("Task 4 (c) 列表里每张已钉便签各有一个「取下」", unpinButtons.count == 2)
+        if let first = unpinButtons.first {
+            first.performClick(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            // 点的是哪一行不保证：findButtons 是深度优先遍历，AppKit 子视图顺序
+            // 与 ForEach/desktopPins 顺序没有对应关系，所以不断言「第一行是 listA」，
+            // 只断言：恰好一张取下了、另一张还钉着带窗口。
+            let stillPinned = [listA.id, listB.id].filter { demo.isDesktopPinned($0) }
+            let unpinned = [listA.id, listB.id].filter { !demo.isDesktopPinned($0) }
+            check("Task 4 (c) 从列表取下一张后恰好一张不再钉住", unpinned.count == 1)
+            check("Task 4 (c) 取下后它的桌面窗口关了",
+                  unpinned.allSatisfy { id in
+                      pinWindows().filter { ($0 as? DesktopPinPanel)?.noteID == id }.isEmpty
+                  })
+            check("Task 4 (c) 另一张还钉着、窗口还在",
+                  stillPinned.count == 1
+                    && pinWindows().contains { ($0 as? DesktopPinPanel)?.noteID == stillPinned[0] })
+        } else {
+            check("Task 4 (c) 从列表取下一张后恰好一张不再钉住", false)
+            check("Task 4 (c) 取下后它的桌面窗口关了", false)
+            check("Task 4 (c) 另一张还钉着、窗口还在", false)
+        }
+        // 「全部取下」：列表里的便签与桌面窗口一起清空（脏 pin 不在列表里，不归它管）。
+        if let allButton = findButton(listWin.contentView, { $0.title == "全部取下" }) {
+            allButton.performClick(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            check("Task 4 (c) 「全部取下」后列表里的便签都不钉了",
+                  !demo.isDesktopPinned(listA.id) && !demo.isDesktopPinned(listB.id))
+            check("Task 4 (c) 「全部取下」后没有钉住窗口了", pinWindows().isEmpty)
+        } else {
+            check("Task 4 (c) 找到「全部取下」按钮", false)
+            check("Task 4 (c) 「全部取下」后列表里的便签都不钉了", false)
+            check("Task 4 (c) 「全部取下」后没有钉住窗口了", false)
+        }
+        listWin.close()
+        // 收尾：把 (b) 的点按便签取下、脏 pin 清掉，--desktoptest 不留窗口。
+        demo.unpinFromDesktop(tapNote.id)
+        demo.desktopPins.removeAll { $0.noteID == bogusPinID }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        // Task 5：打磨——飞入动画、20pt 网格、屏幕变化重钳、首次钉的投屏提示。
+        // (a) 飞入：断言两个诚实的观测点——动画配上了（flyInAnimatedIDs 有这张）
+        // 和落点后的 frame 等于保存的 frame；飞行途中不逐帧量像素（Ruling 9）。
+        // 落点要等 animator 走完 0.25s：轮询等它，不要固定睡一个数就判。
+        guard let flyNote = demo.add(text: "飞入动画测试", paper: .yellow, tag: "测试") else {
+            check("能新建飞入测试用的便签", false)
+            exit(1)
+        }
+        demo.pinToDesktop(flyNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check("Task 5 (a) 钉住后飞入动画已配置（flyInAnimatedIDs 有这张）",
+              DesktopPinController.shared.flyInAnimatedIDs.contains(flyNote.id))
+        var flySettled = false
+        for _ in 0..<20 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            if let w = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == flyNote.id }),
+               w.frame == AppStore.desktopPinDefaultFrame {
+                flySettled = true
+                break
+            }
+        }
+        check("Task 5 (a) 飞入落点后 frame 等于保存的 frame", flySettled)
+        // 起点本身可算：同尺寸、落在主屏可见区中央（卡片 frame 没人传，见 flyInOrigin）。
+        let flyOrigin = DesktopPinController.flyInOrigin(for: AppStore.desktopPinDefaultFrame)
+        let mainVF = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        check("Task 5 (a) 飞入起点在主屏可见区中央",
+              abs(flyOrigin.midX - mainVF.midX) < 1.0 && abs(flyOrigin.midY - mainVF.midY) < 1.0
+                && flyOrigin.size == AppStore.desktopPinDefaultFrame.size)
+        // (b) 屏幕变化：把窗口手动推到屏幕外（模拟显示器拔掉后窗口 stranded），
+        // 再发一个 screensDidChangeNotification，窗口要被钳回主屏可见区。
+        // 注意：pinToDesktop 时 syncPins 已经钳过一次，所以“推离”必须手动做，
+        // 否则断言的只是“钉住时就钳好了”，不是“通知来了重钳”。
+        if let flyPanel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == flyNote.id }),
+           let flyPin = demo.desktopPins.first(where: { $0.noteID == flyNote.id }),
+           let expected = DesktopPinController.clampedFrame(for: flyPin) {
+            let stranded = CGRect(x: mainVF.maxX + 500, y: mainVF.maxY + 500, width: 360, height: 280)
+            flyPanel.setFrame(stranded, display: true)
+            NotificationCenter.default.post(name: NSScreen.screensDidChangeNotification, object: nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            check("Task 5 (b) 屏幕变化通知后窗口被钳回可见区",
+                  flyPanel.frame == expected && mainVF.contains(flyPanel.frame))
+        } else {
+            check("Task 5 (b) 找到飞入测试的面板与 pin", false)
+            check("Task 5 (b) 屏幕变化通知后窗口被钳回可见区", false)
+        }
+        // (c) 首次钉的投屏提示：只出现一次。
+        // 前面的 Task 2–4 块已经钉过很多张，同一份 demo 店的旗子早被消费了——
+        // 这里先把旗子拨回 false，模拟一个第一次钉的用户，再验“一次”的语义。
+        demo.desktopScreenShareTipShown = false
+        guard let tipNote = demo.add(text: "投屏提示测试甲", paper: .yellow, tag: "测试"),
+              let tipNote2 = demo.add(text: "投屏提示测试乙", paper: .yellow, tag: "测试") else {
+            check("能新建投屏提示测试用的便签", false)
+            exit(1)
+        }
+        demo.pinToDesktop(tipNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        check("Task 5 (c) 第一次钉后弹出投屏提示",
+              ToastCenter.shared.message == "桌面上的便签在投屏 / 截屏时也会一同出现")
+        check("Task 5 (c) 提示弹出后旗子已立", demo.desktopScreenShareTipShown)
+        demo.pinToDesktop(tipNote2.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        check("Task 5 (c) 第二次钉不再弹投屏提示、只弹“已钉到桌面”",
+              ToastCenter.shared.message == "已钉到桌面")
+        check("Task 5 (c) 旗子仍立着（提示只出现一次）", demo.desktopScreenShareTipShown)
+        // 旗子进存档：Archive 往返（Task 1 (b) 同款写法）。
+        var tipArchive = Archive()
+        tipArchive.desktopScreenShareTipShown = true
+        if let data = try? JSONEncoder.archive.encode(tipArchive),
+           let back = try? JSONDecoder.archive.decode(Archive.self, from: data) {
+            check("Task 5 (c) 投屏提示旗子写进存档能读回", back.desktopScreenShareTipShown == true)
+        } else {
+            check("Task 5 (c) 投屏提示旗子写进存档能读回", false)
+        }
+        // 网格：纯函数断言（拖拽手势本身无法在测试里直接驱动，松手点的接线见代码）。
+        check("Task 5 网格：原点 (123, 97) 贴到 (120, 100)",
+              DesktopPinController.snappedFrame(CGRect(x: 123, y: 97, width: 360, height: 280)).origin
+                == CGPoint(x: 120, y: 100))
+        check("Task 5 网格：已在网格上的原点不动、尺寸不动",
+              DesktopPinController.snappedFrame(CGRect(x: 120, y: 100, width: 360, height: 280))
+                == CGRect(x: 120, y: 100, width: 360, height: 280))
+        // M7：拖动/缩放进行中，syncPins 不把窗口拽回旧 frame；结束后恢复。
+        // 用 begin/end + 手动移窗模拟“拖到一半时墙里来了一个 keystroke”。
+        if let flyPanel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == flyNote.id }) {
+            let savedFrame = flyPanel.frame
+            DesktopPinController.shared.beginFrameInteraction(flyNote.id)
+            let midDrag = CGRect(x: savedFrame.origin.x + 53, y: savedFrame.origin.y + 27,
+                                 width: savedFrame.width, height: savedFrame.height)
+            flyPanel.setFrame(midDrag, display: true)
+            DesktopPinController.shared.syncPins()   // 模拟 $notes 事件触发的同步
+            check("Task 5 M7：拖动进行中 syncPins 不把窗口拽回旧 frame",
+                  flyPanel.frame == midDrag)
+            DesktopPinController.shared.endFrameInteraction(flyNote.id)
+            DesktopPinController.shared.syncPins()
+            check("Task 5 M7：拖动结束后 syncPins 恢复到保存的 frame",
+                  flyPanel.frame == savedFrame)
+        } else {
+            check("Task 5 M7：找到飞入测试的面板", false)
+            check("Task 5 M7：拖动进行中 syncPins 不把窗口拽回旧 frame", false)
+            check("Task 5 M7：拖动结束后 syncPins 恢复到保存的 frame", false)
+        }
+        // M3：桌面 liveSave 只合并正文，不盖掉墙里同时改的 tag。
+        // 敲字 → 200ms 内墙里改 tag（还在 350ms 防抖窗口里）→ 再等 1 秒验。
+        guard let mergeNote = demo.add(text: "桌面合并保存测试", paper: .yellow, tag: "原标签") else {
+            check("能新建合并保存测试用的便签", false)
+            exit(1)
+        }
+        demo.pinToDesktop(mergeNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        if let panel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == mergeNote.id }),
+           let tv = findView(NSTextView.self, in: panel.contentView) {
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            let madeFirst = panel.makeFirstResponder(tv)
+            tv.selectedRange = NSRange(location: tv.string.count, length: 0)
+            check("Task 5 M3：桌面编辑器能拿到第一响应者", madeFirst)
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: panel.windowNumber, context: nil,
+                                            characters: "x", charactersIgnoringModifiers: "x",
+                                            isARepeat: false, keyCode: 7) {
+                NSApp.sendEvent(event)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                // 墙里改 tag：发生在防抖窗口内；旧的整份写回会在这里把 tag 盖回“原标签”。
+                if var wallCopy = demo.notes.first(where: { $0.id == mergeNote.id }) {
+                    wallCopy.tag = "墙里改的"
+                    demo.update(wallCopy)
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+                let after = demo.notes.first(where: { $0.id == mergeNote.id })
+                check("Task 5 M3：桌面敲的字写回了", after?.text == "桌面合并保存测试x")
+                check("Task 5 M3：墙里同时改的 tag 没被 liveSave 盖掉",
+                      after?.tag == "墙里改的")
+            } else {
+                check("Task 5 M3：合成按键事件构造成功", false)
+            }
+        } else {
+            check("Task 5 M3：找到合并保存测试的面板/编辑器", false)
+        }
+        demo.unpinFromDesktop(mergeNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // (c)/(d)：load() 的桌面 pin 过滤——去重（留第一个）+ isFinite。
+        // NaN 进不了 JSON 文件（编码就抛错），所以 NaN/inf 在这里以内存值直接断言；
+        // 去重另有一条落盘级断言（见下面）。
+        let validPin = DesktopPin(noteID: listA.id, frame: [120, 120, 360, 280],
+                                  displayID: nil, alwaysOnTop: false, pinnedAt: Date())
+        let dupPin = DesktopPin(noteID: listA.id, frame: [200, 200, 360, 280],
+                                displayID: nil, alwaysOnTop: false, pinnedAt: Date())
+        let nanPin = DesktopPin(noteID: listB.id, frame: [Double.nan, 120, 360, 280],
+                                displayID: nil, alwaysOnTop: false, pinnedAt: Date())
+        let infPin = DesktopPin(noteID: listB.id, frame: [Double.infinity, 120, 360, 280],
+                                displayID: nil, alwaysOnTop: false, pinnedAt: Date())
+        let shortPin = DesktopPin(noteID: listB.id, frame: [120, 120],
+                                  displayID: nil, alwaysOnTop: false, pinnedAt: Date())
+        let kept = AppStore.validDesktopPins([validPin, dupPin, nanPin, infPin, shortPin],
+                                             notes: demo.notes)
+        check("Task 5 (c)(d)：load 过滤去重留第一个、NaN/inf/残缺 frame 都丢掉",
+              kept.count == 1 && kept[0].noteID == listA.id && kept[0].frame == [120, 120, 360, 280])
+        // 去重的落盘级：同一张便签的两条 pin 写进存档，重读后只剩一条（第一条）。
+        let root2 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notewall-desktoptest-dedupe-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root2, withIntermediateDirectories: true)
+        Paths.overrideRoot = root2
+        let dstore = AppStore()
+        if let dnote = dstore.add(text: "去重测试", paper: .yellow, tag: "测试") {
+            dstore.pinToDesktop(dnote.id)
+            dstore.desktopPins.append(DesktopPin(noteID: dnote.id, frame: [200, 200, 360, 280],
+                                                 displayID: nil, alwaysOnTop: false, pinnedAt: Date()))
+            dstore.saveNow()
+            let dreloaded = AppStore()
+            check("Task 5 (c)：落盘后重读，重复的 pin 只剩一条",
+                  dreloaded.desktopPins.filter { $0.noteID == dnote.id }.count == 1)
+            check("Task 5 (c)：留下的那条是第一条的 frame",
+                  dreloaded.desktopPins.first(where: { $0.noteID == dnote.id })?.frame == [120, 120, 360, 280])
+        } else {
+            check("Task 5 (c)：能新建去重测试用的便签", false)
+        }
+        // 先放空 0.5s 再 restore：同 root 块，防抖保存（350ms）必须在
+        // overrideRoot 仍指着 root2 时落完盘，否则写到真实存档。
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        Paths.overrideRoot = nil
+        try? FileManager.default.removeItem(at: root2)
+        // 收尾：Task 5 的三张便签取下，不留窗口。
+        demo.unpinFromDesktop(flyNote.id)
+        demo.unpinFromDesktop(tipNote.id)
+        demo.unpinFromDesktop(tipNote2.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        // Task 6：整理——全分支通读后的合并断言（前面各块只加不改写，
+        // 这里只补 Task 6 负责的两条 + M4 的行为断言，不动已有断言的语义）。
+        // 通读结论（见 task-6-report §2）：块顺序合理——Task 1 建态 →
+        // Task 2 窗口 → Task 3 编辑器 → Task 4 入口 → Task 5 打磨，
+        // 每块收尾都把自己钉的便签取下、把脏 pin 清掉，不污染下一块；
+        // 唯一发现的重复断言是 Task 4 (a) 的 canDesktopPin 谓词
+        //（Task 1 (c) 已断言过），已在上面删掉，按钮置灰的断言仍在。
+        // 其余断言无死断言、无重复：Task 5 (c) 的 Archive 往返与下面
+        // M6(ii) 的落盘重读是两层（Codable 字段 vs load() 落盘），都要留。
+        // (i) Task 1 残留：钉 → 删 → 撤销 → 重做，最后一定是不钉住。
+        // 删（delete/setDeleted(true)）取下；撤销恢复（setDeleted(false)）
+        // 只恢复 deletedAt、不重钉；重做再删一次还是不钉住。走的正是
+        // setDeleted 的两条钩子路径，此前没有任何断言覆盖它们。
+        // undo/redo 必须是连续的三步：delete 是当时 undo 栈顶，中间
+        // 不能插任何 pushUndo 的操作（pinToDesktop / setDeleted 都不入栈）。
+        guard let undoNote = demo.add(text: "删了撤销重做测试", paper: .yellow, tag: "测试") else {
+            check("能新建删/撤销/重做测试用的便签", false)
+            exit(1)
+        }
+        demo.pinToDesktop(undoNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        check("Task 6 (i)：钉上后 isDesktopPinned == true", demo.isDesktopPinned(undoNote.id))
+        demo.delete(undoNote.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check("Task 6 (i)：删除后自动从桌面取下", !demo.isDesktopPinned(undoNote.id))
+        check("Task 6 (i)：删除后便签进了回收站",
+              demo.notes.first(where: { $0.id == undoNote.id })?.deletedAt != nil)
+        demo.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check("Task 6 (i)：撤销删除后便签回来了",
+              demo.notes.first(where: { $0.id == undoNote.id })?.deletedAt == nil)
+        check("Task 6 (i)：撤销恢复后仍不钉住（恢复不重钉）",
+              !demo.isDesktopPinned(undoNote.id))
+        demo.redo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check("Task 6 (i)：重做删除后便签又进了回收站",
+              demo.notes.first(where: { $0.id == undoNote.id })?.deletedAt != nil)
+        check("Task 6 (i)：重做删除后仍不钉住（setDeleted(true) 再取下一次）",
+              !demo.isDesktopPinned(undoNote.id))
+        check("Task 6 (i)：重做删除后没有这张便签的桌面窗口",
+              pinWindows().filter { ($0 as? DesktopPinPanel)?.noteID == undoNote.id }.isEmpty)
+        // 注意：undoNote 到此故意留在回收站（deletedAt != nil）；收尾断言只验 pins/windows、不数 demo.notes，后面加块如要数 notes 须先处理它。
+        // (ii) Task 5 M6(i)：投屏提示旗子的落盘级往返——set 旗子、saveNow、
+        // 用 load() 重读（不是只做 Archive 的 Codable 往返，见下面注释）。
+        // Task 5 (c) 只验了 Archive 编码/解码能带这个字段；字段进了 Archive
+        // 不等于 saveNow 真写盘、load() 真读回（saveNow 里漏写一行就断在这里）。
+        let root3 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notewall-desktoptest-tipflag-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root3, withIntermediateDirectories: true)
+        Paths.overrideRoot = root3
+        let tstore = AppStore()
+        check("Task 6 M6(ii)：新店的投屏提示旗子默认 false",
+              tstore.desktopScreenShareTipShown == false)
+        tstore.desktopScreenShareTipShown = true
+        tstore.saveNow()
+        let treloaded = AppStore()
+        check("Task 6 M6(ii)：落盘后重读，投屏提示旗子还在",
+              treloaded.desktopScreenShareTipShown == true)
+        // 先放空 0.5s 再 restore：同 root 块，防抖保存（350ms）必须在
+        // overrideRoot 仍指着 root3 时落完盘，否则写到真实存档。
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        Paths.overrideRoot = nil
+        try? FileManager.default.removeItem(at: root3)
+        // M4（Task 6 协调员决定）：两个屏幕通知都接。Task 5 (b) 已验
+        // NSScreen.screensDidChangeNotification 的重钳；这里验另一条——
+        // NSApplication.didChangeScreenParametersNotification（EdgeDeck /
+        // Notch 用的更广的那个）同样把 stranded 的窗口钳回可见区。
+        guard let m4Note = demo.add(text: "屏幕参数通知测试", paper: .yellow, tag: "测试") else {
+            check("能新建屏幕参数通知测试用的便签", false)
+            exit(1)
+        }
+        demo.pinToDesktop(m4Note.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        if let m4Panel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == m4Note.id }),
+           let m4Pin = demo.desktopPins.first(where: { $0.noteID == m4Note.id }),
+           let m4Expected = DesktopPinController.clampedFrame(for: m4Pin) {
+            let m4Stranded = CGRect(x: mainVF.maxX + 500, y: mainVF.maxY + 500,
+                                    width: 360, height: 280)
+            m4Panel.setFrame(m4Stranded, display: true)
+            NotificationCenter.default.post(
+                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            check("Task 6 M4：屏幕参数通知后窗口被钳回可见区",
+                  m4Panel.frame == m4Expected && mainVF.contains(m4Panel.frame))
+        } else {
+            check("Task 6 M4：找到屏幕参数通知测试的面板与 pin", false)
+            check("Task 6 M4：屏幕参数通知后窗口被钳回可见区", false)
+        }
+        demo.unpinFromDesktop(m4Note.id)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // Task 6 收尾断言（Task 4 B1 的教训写成断言）：整个 --desktoptest
+        // 跑完，demo 店里不留钉住的便签、屏幕上不留桌面钉住窗口。
+        // 后面再加块，也必须先把自己的 pin 收干净，否则这行就红。
+        check("Task 6 收尾：跑完 demo 店里没有钉住的便签", demo.desktopPins.isEmpty)
+        check("Task 6 收尾：跑完没有桌面钉住窗口了", pinWindows().isEmpty)
+
+        print(failures == 0 ? "desktoptest PASS" : "desktoptest FAIL (\(failures) failures)")
+        exit(failures == 0 ? 0 : 1)
+    }
+}
+
 // MARK: - 输入法组合态回归
 //
 // v0.9 的回归：占位探针每 120ms 发布一次 @Published，SwiftUI 重算整棵含

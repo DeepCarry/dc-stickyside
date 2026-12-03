@@ -334,6 +334,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotchController.shared.install(store: store)
         EdgeDeckController.shared.attach(store: store)
 
+        // 桌面钉住（Task 4）：接上真实 store，启动时已钉的便签立刻出现在桌面上，
+        // 退出重进也一样（Task 1 的存档往返 + 这里的 attach）。与 EdgeDeck 同一位置、
+        // 同一写法：控制器是单例，attach 一次；选择器模式已在上面 return，不会建。
+        DesktopPinController.shared.attach(store: store)
+
         // 首次上线时指一下路：细条存在感极低，不说一声很多人永远发现不了
         if store.edgeEnabled && !store.edgeIntroduced {
             store.edgeIntroduced = true

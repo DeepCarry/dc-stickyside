@@ -189,6 +189,14 @@ struct NoteCard: View {
     var compact: Bool = false
     var onFavorite: () -> Void = {}
     var fontScale: CGFloat = 1
+    /// 桌面钉住：卡片上常驻的图钉按钮调这个（Task 4）。默认空操作，旧调用点不动。
+    var onToggleDesktopPin: () -> Void = {}
+    /// 这张便签现在是不是钉在桌面上：图钉按下态 /「从桌面取下」的依据。
+    var isDesktopPinned: Bool = false
+    /// 这张便签现在能不能钉（墙里传 store.canDesktopPin(note)，与 canLock 同款）：
+    /// 锁 / 空便签钉不上去，按钮置灰。已钉住的不受这条限制——
+    /// 一张钉住后被清空正文的便签，卡片按钮必须还能把它取下来。
+    var canDesktopPin: Bool = true
 
     @StateObject private var hover = UIBox(false)
     /// 指针停在「⋯」上时不触发卡片的单击（否则点菜单会连带打开详情页）
@@ -468,7 +476,9 @@ struct NoteCard: View {
         .padding(.top, 10)
     }
 
-    /// 右上角：收藏星常驻 + 悬停「⋯」。图钉钉在角外（pinOverlay），三者不重叠。
+    /// 右上角：收藏星常驻 + 桌面图钉常驻 + 悬停「⋯」。图钉钉在角外（pinOverlay），四者不重叠。
+    /// 桌面图钉与「⋯」不一样：它是设计 §5 审评 1 要求的第一入口，常驻可见，
+    /// 锁定的便签也看得见（置灰 + 原因），所以不进 menuButton 的悬停门。
     private var cornerCluster: some View {
         HStack(spacing: 8) {
             if note.favorite {
@@ -476,10 +486,37 @@ struct NoteCard: View {
                     .font(.icon(11))
                     .foregroundStyle(Color(hex: 0xB8860B).opacity(0.9))
             }
+            desktopPinButton
             if !note.isLocked { menuButton }
         }
         .padding(.top, 10)
         .padding(.trailing, 10)
+    }
+
+    /// 常驻的桌面钉住按钮：图钉图标（不是 ▲ 墙置顶那个三角），
+    /// 已钉住是按下态（实心图钉 + 深底），一点取下；取下 ≠ 删除，便签还在墙上。
+    /// 置灰规则与详情页脚按钮同一条：钉不上去、且没什么可取下时才置灰。
+    private var desktopPinButton: some View {
+        Button { onToggleDesktopPin() } label: {
+            Image(systemName: isDesktopPinned ? "pin.fill" : "pin")
+                .font(.icon(11, .semibold))
+                .foregroundStyle(note.paper.ink.opacity(isDesktopPinned ? 0.85 : 0.58))
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(note.paper.ink.opacity(isDesktopPinned ? 0.16 : 0.085)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain).handCursor()
+        .disabled(!canDesktopPin && !isDesktopPinned)
+        .accessibilityLabel(isDesktopPinned ? "从桌面取下" : "钉到桌面")
+        .help(desktopPinHelp)
+    }
+
+    /// 置灰时给真原因：锁定的说锁定、空的说空，不拿一句假话糊过去。
+    private var desktopPinHelp: String {
+        if isDesktopPinned { return "从桌面取下（便签还在墙上）" }
+        if note.isLocked { return "已锁定的便签不能钉到桌面" }
+        if !note.hasContent { return "空便签不能钉到桌面" }
+        return "钉到桌面"
     }
 
     /// 悬停才出现的「⋯」。一个入口装下所有操作，比在卡片角上排三四个图标更稳：
@@ -519,6 +556,10 @@ struct NoteCard: View {
     private var actions: some View {
         Button("打开", action: onOpen)
         Button(note.isPinned ? "取消置顶" : "置顶", action: onPin)
+        // 第二入口：与卡片常驻图钉同一动作、同一置灰规则（设计 §5 审评 1）。
+        // 图钉按钮是第一入口，菜单这项只是给习惯右键的人留的。
+        Button(isDesktopPinned ? "从桌面取下" : "钉到桌面", action: onToggleDesktopPin)
+            .disabled(!canDesktopPin && !isDesktopPinned)
         Button(note.favorite ? "取消收藏" : "收藏", action: onFavorite)
         // 锁定的便签不给这个入口：边缘条是「路过就能看到」的地方，安全规则比主窗口更严
         if !note.isLocked {
