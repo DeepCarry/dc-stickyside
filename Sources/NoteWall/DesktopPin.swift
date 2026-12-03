@@ -83,12 +83,12 @@ final class DesktopPinController {
     private var suppressFlyIn = false
     /// 屏幕变化的观察 token（EdgeDeck.screenObserver 同款写法）：单例常驻，
     /// 只装一次，attach 换 store 也不重复装。
-    /// Task 6 协调员决定（M4）：同时观察两个通知——计划点的
-    /// NSScreen.screensDidChangeNotification（显示器增减时发），和
-    /// EdgeDeck.swift:241 / Notch.swift:388 用的
-    /// NSApplication.didChangeScreenParametersNotification（更广：分辨率 /
-    /// 排列 / 显示参数变化时也发）。两个都只调同一个 syncPins() 做重钳，
-    /// 行为一致；只装一个会漏掉另一类变化（例如只改分辨率、不增减显示器）。
+    /// Task 6 协调员决定（M4）：同时观察两个通知——原计划点的
+    /// NSScreen.screensDidChangeNotification 在 AppKit 里不存在（CI 报错
+    /// type 'NSScreen' has no member），所以两个 token 都观察
+    /// NSApplication.didChangeScreenParametersNotification（EdgeDeck.swift:241 /
+    /// Notch.swift:388 同款；显示器增减、分辨率 / 排列变化时都发）。
+    /// 两个都只调同一个 syncPins() 做重钳，syncPins 是幂等的，多发一次无害。
     private var screenChangeObserver: NSObjectProtocol?
     private var screenParametersObserver: NSObjectProtocol?
     private var screenObserverInstalled = false
@@ -129,7 +129,7 @@ final class DesktopPinController {
         if !screenObserverInstalled {
             screenObserverInstalled = true
             screenChangeObserver = NotificationCenter.default.addObserver(
-                forName: NSScreen.screensDidChangeNotification,
+                forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.syncPins() }

@@ -1194,7 +1194,7 @@ if args.contains("--desktoptest") {
         lockedCardWin.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         if let pinButton = findButton(lockedCardWin.contentView,
-                                      { $0.accessibilityLabel() == "钉到桌面" }) {
+                                      where: { $0.accessibilityLabel() == "钉到桌面" }) {
             check("Task 4 (a) 锁定便签的卡片钉住按钮置灰", !pinButton.isEnabled)
             check("Task 4 (a) 置灰按钮带原因「已锁定的便签不能钉到桌面」",
                   pinButton.toolTip == "已锁定的便签不能钉到桌面")
@@ -1228,7 +1228,7 @@ if args.contains("--desktoptest") {
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let windowsBeforeTap = pinWindows().count
         if let pinButton = findButton(tapWin.contentView,
-                                      { $0.accessibilityLabel() == "钉到桌面" }) {
+                                      where: { $0.accessibilityLabel() == "钉到桌面" }) {
             pinButton.performClick(nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             check("Task 4 (b) 点卡片钉住按钮后 store 里钉上了", demo.isDesktopPinned(tapNote.id))
@@ -1248,7 +1248,7 @@ if args.contains("--desktoptest") {
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         check("Task 4 (b) 钉上后按钮切到按下态「从桌面取下」",
               findButton(tapWin.contentView,
-                         { $0.accessibilityLabel() == "从桌面取下" }) != nil)
+                         where: { $0.accessibilityLabel() == "从桌面取下" }) != nil)
         tapWin.close()
         // (b) 的便签在这里就取下：(c) 断言「已钉」列表恰好是 listA/listB，
         // 留着它会把列表污染成三张，(c) 的精确断言与「全部取下后没有钉住窗口」
@@ -1311,7 +1311,7 @@ if args.contains("--desktoptest") {
             check("Task 4 (c) 另一张还钉着、窗口还在", false)
         }
         // 「全部取下」：列表里的便签与桌面窗口一起清空（脏 pin 不在列表里，不归它管）。
-        if let allButton = findButton(listWin.contentView, { $0.title == "全部取下" }) {
+        if let allButton = findButton(listWin.contentView, where: { $0.title == "全部取下" }) {
             allButton.performClick(nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             check("Task 4 (c) 「全部取下」后列表里的便签都不钉了",
@@ -1357,7 +1357,7 @@ if args.contains("--desktoptest") {
               abs(flyOrigin.midX - mainVF.midX) < 1.0 && abs(flyOrigin.midY - mainVF.midY) < 1.0
                 && flyOrigin.size == AppStore.desktopPinDefaultFrame.size)
         // (b) 屏幕变化：把窗口手动推到屏幕外（模拟显示器拔掉后窗口 stranded），
-        // 再发一个 screensDidChangeNotification，窗口要被钳回主屏可见区。
+        // 再发一个 didChangeScreenParametersNotification，窗口要被钳回主屏可见区。
         // 注意：pinToDesktop 时 syncPins 已经钳过一次，所以“推离”必须手动做，
         // 否则断言的只是“钉住时就钳好了”，不是“通知来了重钳”。
         if let flyPanel = pinWindows().first(where: { ($0 as? DesktopPinPanel)?.noteID == flyNote.id }),
@@ -1365,7 +1365,7 @@ if args.contains("--desktoptest") {
            let expected = DesktopPinController.clampedFrame(for: flyPin) {
             let stranded = CGRect(x: mainVF.maxX + 500, y: mainVF.maxY + 500, width: 360, height: 280)
             flyPanel.setFrame(stranded, display: true)
-            NotificationCenter.default.post(name: NSScreen.screensDidChangeNotification, object: nil)
+            NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             check("Task 5 (b) 屏幕变化通知后窗口被钳回可见区",
                   flyPanel.frame == expected && mainVF.contains(flyPanel.frame))
@@ -1580,9 +1580,9 @@ if args.contains("--desktoptest") {
         Paths.overrideRoot = nil
         try? FileManager.default.removeItem(at: root3)
         // M4（Task 6 协调员决定）：两个屏幕通知都接。Task 5 (b) 已验
-        // NSScreen.screensDidChangeNotification 的重钳；这里验另一条——
-        // NSApplication.didChangeScreenParametersNotification（EdgeDeck /
-        // Notch 用的更广的那个）同样把 stranded 的窗口钳回可见区。
+        // NSApplication.didChangeScreenParametersNotification 的重钳（原计划
+        // 的 NSScreen.screensDidChangeNotification 在 AppKit 里不存在）；
+        // 这里再验一次同一通知同样把 stranded 的窗口钳回可见区。
         guard let m4Note = demo.add(text: "屏幕参数通知测试", paper: .yellow, tag: "测试") else {
             check("能新建屏幕参数通知测试用的便签", false)
             exit(1)
