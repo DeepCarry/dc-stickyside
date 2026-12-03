@@ -45,7 +45,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>SUFeedURL</key><string>https://github.com/DeepCarry/dc-stickyside/releases/latest/download/appcast.xml</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><false/>
-  <key>SUPublicEDKey</key><string>gx5msqS7+yv6Xz4/gAnxNbV3akO0SBKNDhcCFaJBs78=</string>
+  <key>SUPublicEDKey</key><string>EHZtmjfmOq06d5qdSFQ5clatFoqX4KcDGgN5sbFYF2w=</string>
 </dict>
 </plist>
 PLIST

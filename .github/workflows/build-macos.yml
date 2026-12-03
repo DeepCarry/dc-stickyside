@@ -96,6 +96,7 @@ jobs:
             gh release upload "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" "appcast.xml" --clobber
           else
             gh release create "$TAG" "StickySide-$VER.dmg" "StickySide-$VER.zip" "appcast.xml" \
+              --target "$GITHUB_SHA" \
               --title "随手贴 $TAG" \
               --notes "macOS 安装包（Apple 芯片，macOS 14+）。下载 DMG 打开，把随手贴拖进 Applications 即可安装。首次打开如被系统拦截，请到「系统设置 → 隐私与安全性」里放行。"
           fi
