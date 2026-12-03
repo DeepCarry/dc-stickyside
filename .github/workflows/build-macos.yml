@@ -1,8 +1,7 @@
-# 随手贴工作流 0.3.5 版 + 2026-12-02 签名步改临时文件传密钥（sign_update 2.10.1 不认 stdin）
 # 相对旧版的三处改动：① build job 加「Run in-binary selftests」（逐个跑 7 个自检 flag）；②「Read version」加版本号校验（空/非法即失败）；③ build job 加 [skip ci] 条件（与 snapshots job 同款）。其余与旧版一致。
 name: Build macOS Installer
 
-# 每次往 main 推代码就自动构建 macOS 安装包，并发布到 Releases；
+# 推送代码会构建安装包。仅 main 上带 [release] 的提交可发布到 Releases。
 # 也可以在 Actions 页手动触发。
 # 随手贴是纯 macOS 应用（Swift Package + AppKit/SwiftUI），只能在 macOS runner 上构建。
 # 仓库根目录就是工程根目录（Package.swift / build.sh 都在根下）。
@@ -26,6 +25,18 @@ jobs:
 
       - name: Show Swift version
         run: swift --version
+
+      - name: Download Sparkle signing tools
+        run: |
+          TOOLS="$RUNNER_TEMP/sparkle-tools"
+          ARCHIVE="$RUNNER_TEMP/Sparkle-2.10.1.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 -o "$ARCHIVE" "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz"
+          echo "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  $ARCHIVE" | shasum -a 256 -c -
+          mkdir -p "$TOOLS"
+          tar -xJf "$ARCHIVE" -C "$TOOLS"
+
+      - name: Test Sparkle signing with a fixture key
+        run: bash tools/test-sparkle-signing.sh "$RUNNER_TEMP/sparkle-tools/bin/sign_update"
 
       - name: Build app (release)
         run: bash ./build.sh
@@ -70,44 +81,8 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          BUILD=$(grep -o 'CFBundleVersion</key><string>[^<]*' build.sh | sed 's/.*<string>//')
-          curl -sL -o /tmp/Sparkle-2.10.1.tar.xz "https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz"
-          echo "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  /tmp/Sparkle-2.10.1.tar.xz" | shasum -a 256 -c -
-          mkdir -p /tmp/sparkle-tools && tar -xJf /tmp/Sparkle-2.10.1.tar.xz -C /tmp/sparkle-tools
-          # 诊断：只打印密钥的形状（字符数、解码字节数、base64 是否合法），绝不打印密钥本身。
-          # 新格式种子应为 44 字符 / 解码 32 字节 / 合法；旧格式为 128 字符 / 解码 96 字节 / 合法。
-          KEY_TRIMMED=$(printf '%s' "$SPARKLE_PRIVATE_KEY" | tr -d ' \t\r\n')
-          KEY_CHARS=$(printf '%s' "$KEY_TRIMMED" | wc -c | tr -d ' ')
-          KEY_BYTES=$(printf '%s' "$KEY_TRIMMED" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
-          printf '%s' "$KEY_TRIMMED" | base64 -d >/dev/null 2>&1 && KEY_B64_OK=yes || KEY_B64_OK=no
-          echo "sparkle key diagnostics: chars=$KEY_CHARS decoded_bytes=$KEY_BYTES base64_ok=$KEY_B64_OK (expect 44/32/yes or 128/96/yes)"
-          # sign_update 在 2.10.1 里不认 stdin 传密钥（会把密钥当文件名打开而失败，见 Run #83 第 4 次尝试日志第 40 行）；
-          # 改为把密钥写进临时文件再传路径；密钥绝不打印，步骤结束即删文件。
-          printf '%s' "$KEY_TRIMMED" > /tmp/sparkle-ed-key
-          chmod 600 /tmp/sparkle-ed-key
-          trap 'rm -f /tmp/sparkle-ed-key' EXIT
-          SIG=$(/tmp/sparkle-tools/bin/sign_update --ed-key-file /tmp/sparkle-ed-key -p "StickySide-$VER.dmg") || { echo "sign_update failed; key diagnostics above (chars=$KEY_CHARS decoded_bytes=$KEY_BYTES base64_ok=$KEY_B64_OK)"; exit 1; }
-          LEN=$(stat -f%z "StickySide-$VER.dmg")
-          PUBDATE=$(date -u +"%a, %d %b %Y %H:%M:%S GMT")
-          cat > appcast.xml <<EOF
-          <?xml version="1.0" encoding="utf-8"?>
-          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
-            <channel>
-              <title>随手贴 · StickySide 更新</title>
-              <link>https://github.com/DeepCarry/dc-stickyside/releases</link>
-              <description>随手贴 macOS 更新</description>
-              <language>zh-CN</language>
-              <item>
-                <title>随手贴 $VER</title>
-                <sparkle:releaseNotesLink>https://github.com/DeepCarry/dc-stickyside/releases/tag/v$VER</sparkle:releaseNotesLink>
-                <pubDate>$PUBDATE</pubDate>
-                <enclosure url="https://github.com/DeepCarry/dc-stickyside/releases/download/v$VER/StickySide-$VER.dmg" sparkle:version="$BUILD" sparkle:shortVersionString="$VER" sparkle:edSignature="$SIG" length="$LEN" type="application/octet-stream" />
-              </item>
-            </channel>
-          </rss>
-          EOF
-          /tmp/sparkle-tools/bin/sign_update --ed-key-file /tmp/sparkle-ed-key --verify "$SIG" "StickySide-$VER.dmg"
-          rm -f /tmp/sparkle-ed-key
+          bash tools/sign-sparkle-update.sh "$RUNNER_TEMP/sparkle-tools/bin/sign_update" \
+            StickySide.app/Contents/Info.plist "StickySide-$VER.dmg" appcast.xml
 
       - name: Publish to Releases
         if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')
@@ -132,6 +107,7 @@ jobs:
           path: |
             StickySide-*.dmg
             StickySide-*.zip
+            appcast.xml
           retention-days: 30
           if-no-files-found: error
 
