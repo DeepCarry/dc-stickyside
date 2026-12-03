@@ -819,12 +819,6 @@ final class AppStore: ObservableObject {
         note.isLocked || unlockedThisSession.contains(note.id)
     }
 
-    /// 兼容垫片：0.3.23 批 1 留，批 4 删。渲染时不再有人调它。
-    @available(*, deprecated, message: "渲染时不查验证可用性，改用 showsRemoveLockEntry + 点按时查 authUnavailableReason")
-    func canRemoveLock(_ note: Note) -> Bool {
-        showsRemoveLockEntry(note) && authenticator.kind.available
-    }
-
     /// 验证不可用时的原因 + 解决办法；可用时返回 nil。
     /// 只在点按时调用，不在渲染时调用——渲染时不为这个新建 LAContext（H3/H4 的温床）。
     var authUnavailableReason: String? {

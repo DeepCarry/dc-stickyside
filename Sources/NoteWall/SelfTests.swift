@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Carbon.HIToolbox
 
-/// 自检套件（0.3.22 从 main.swift 抽出）：main.swift 是顶层代码文件，单文件超 GitHub API
+/// 自检套件（0.3.22 从 main.swift 抽出；0.3.23 补 5 条新断言 7–11）：main.swift 是顶层代码文件，单文件超 GitHub API
 /// 128KB 上限走不了推送；抽成普通文件后 main.swift 只留两行分发，重新低于上限。
 /// 块体逐字搬入，只去一层缩进；断言、exit() 行为一律不动。
 /// 以后新增断言一律写进这里，不再往 main.swift 里加。
@@ -155,7 +155,7 @@ enum SelfTests {
         }
     }
 
-    /// --selftest 块全文（原 main.swift），逐字搬入。
+    /// --selftest 块全文（原 main.swift，含 0.3.21 的 6 条断言与 0.3.23 的 5 条新断言），逐字搬入。
     static func runSelfTest() {
         var failures = 0
         func check(_ name: String, _ ok: Bool) {
@@ -551,6 +551,60 @@ enum SelfTests {
             deniedStore.removeLock(deniedID) { removed6 = $0 }
             check("验证拒绝：removeLock 返回 false、仍锁着、密文在",
                   !removed6 && deniedStore.notes[0].isLocked && deniedStore.notes[0].lockPayload != nil)
+        // 0.3.23：锁入口可见性（C12）+ 撤销模型
+        // 7. 锁着的便签：入口可见，且验证可用（TestAuthenticator 下）
+        let vis = AppStore(inMemory: true)
+        vis.authenticator = TestAuthenticator(allow: true)
+        vis.loadDemo(notes: [Note(wallID: w1.id, text: "秘密内容", paper: .blue, tag: "")], walls: [w1])
+        let visID = vis.notes[0].id
+        _ = vis.lock(visID)
+        check("锁着的便签：取消锁定入口可见、验证可用",
+              vis.showsRemoveLockEntry(vis.notes[0]) && vis.authUnavailableReason == nil)
+
+        // 8. 从没锁过的便签：入口不出现
+        check("从没锁过：取消锁定入口不出现",
+              !neverLocked.showsRemoveLockEntry(neverLocked.notes[0]))
+
+        // 9. 临时解锁态：入口可见；取消锁定后入口随状态消失
+        let rt2 = AppStore(inMemory: true)
+        rt2.authenticator = TestAuthenticator(allow: true)
+        rt2.loadDemo(notes: [Note(wallID: w1.id, text: "秘密内容", paper: .blue, tag: "")], walls: [w1])
+        let rt2ID = rt2.notes[0].id
+        _ = rt2.lock(rt2ID)
+        var opened9 = false
+        rt2.unlock(rt2ID) { opened9 = $0 }
+        let entryWhileTemp = rt2.showsRemoveLockEntry(rt2.notes[0])
+        var removed9 = false
+        rt2.removeLock(rt2ID) { removed9 = $0 }
+        check("临时解锁态：入口可见；取消锁定后入口消失",
+              opened9 && entryWhileTemp && removed9
+              && !rt2.isTemporarilyUnlocked(rt2ID) && !rt2.showsRemoveLockEntry(rt2.notes[0]))
+
+        // 10. 验证不可用：原因非空，但入口仍可见；removeLock 返回 false、仍锁着。
+        // 先用可用的验证锁上，再换成不可用的验证——lock() 本身也要过 available 门。
+        let noAuth = AppStore(inMemory: true)
+        noAuth.authenticator = TestAuthenticator(allow: true)
+        noAuth.loadDemo(notes: [Note(wallID: w1.id, text: "秘密内容", paper: .blue, tag: "")], walls: [w1])
+        let noAuthID = noAuth.notes[0].id
+        _ = noAuth.lock(noAuthID)
+        var denyAuth = TestAuthenticator(allow: false)
+        denyAuth.kind = .none
+        noAuth.authenticator = denyAuth
+        var removed10 = true
+        noAuth.removeLock(noAuthID) { removed10 = $0 }
+        check("验证不可用：有原因、入口仍可见、取消锁定失败仍锁着",
+              noAuth.authUnavailableReason != nil
+              && noAuth.showsRemoveLockEntry(noAuth.notes[0])
+              && !removed10 && noAuth.notes[0].isLocked && noAuth.notes[0].lockPayload != nil)
+
+        // 11. 撤销模型：removeLock 后 lock() 重新锁上、明文清空（模拟 Toast「重新锁定」）。
+        // rl 是断言 3 的 store，已永久解锁；断言 3 之后没有谁再锁过它。
+        var relocked11 = false
+        if !rl.notes[0].isLocked {
+            relocked11 = rl.lock(rlID)
+        }
+        check("撤销：取消锁定后重新锁定，明文清空",
+              relocked11 && rl.notes[0].isLocked && rl.notes[0].text.isEmpty)
 
             // 屏幕边缘条：内容选取、安全排除、钉住顺序与撤销
             let es = AppStore(inMemory: true)
