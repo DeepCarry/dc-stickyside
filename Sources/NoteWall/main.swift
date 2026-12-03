@@ -1210,6 +1210,10 @@ if args.contains("--desktoptest") {
             exit(1)
         }
         // 与 WallView.cardBody 同款接线：回调里按 store 的现态钉/取。
+        // tapCard 是 assumeIsolated 闭包里的嵌套函数，不继承 MainActor 隔离，
+        // 体内调 AppStore（@MainActor）的方法会报 "synchronous nonisolated
+        // context"——与 renderPanel 同款，加 @MainActor（CI Run #100，5 错）。
+        @MainActor
         func tapCard(_ note: Note) -> NSHostingView<NoteCard> {
             NSHostingView(rootView: NoteCard(
                 note: note,
