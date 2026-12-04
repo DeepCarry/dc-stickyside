@@ -880,7 +880,7 @@ struct SettingsSheet: View {
                             if RenderFlags.snapshot {
                                 FakeSwitch(on: store.edgeEnabled)
                             } else {
-                                Toggle("", isOn: store.bind(\.edgeEnabled))
+                                Toggle("边缘便签条", isOn: store.bind(\.edgeEnabled))
                                     .toggleStyle(.switch).labelsHidden().handCursor()
                             }
                         }
@@ -892,24 +892,11 @@ struct SettingsSheet: View {
                             .disabled(!store.edgeEnabled)
                             .opacity(store.edgeEnabled ? 1 : 0.45)
                         }
-                        row("显示内容", subtitle: store.edgeMode.hint,
-                            showDivider: store.edgeMode == .recent) {
-                            edgePicker(
-                                selection: store.bind(\.edgeMode),
-                                options: EdgeMode.allCases.map { ($0, $0.title) }
-                            )
-                            .disabled(!store.edgeEnabled)
-                            .opacity(store.edgeEnabled ? 1 : 0.45)
+                        row("最多显示", subtitle: "按最近编辑排序，锁定的便签不会显示", showDivider: false) {
+                            stepperControl(value: store.bind(\.edgeCount), range: 3...12, unit: "张")
+                                .disabled(!store.edgeEnabled)
+                                .opacity(store.edgeEnabled ? 1 : 0.45)
                         }
-                        if store.edgeMode == .recent {
-                            row("最多显示", subtitle: "按最近编辑排序取前几张", showDivider: false) {
-                                stepperControl(value: store.bind(\.edgeCount), range: 3...12,
-                                               unit: "张")
-                            }
-                            .disabled(!store.edgeEnabled)
-                            .opacity(store.edgeEnabled ? 1 : 0.45)
-                        }
-                        hint("锁定的便签永远不会出现在边缘。钉住模式从卡片的「⋯」菜单里逐张管理；抽出面板里改完即存，停手自动写盘。")
                     }
                     .id(SettingsSection.edge)
 

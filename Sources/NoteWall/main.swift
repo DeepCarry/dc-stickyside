@@ -613,6 +613,69 @@ if args.contains("--capturetest") {
     }
 }
 
+if args.contains("--edgevisibilitytest") {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.regular)
+        let store = AppStore(inMemory: true)
+        store.edgeEnabled = false
+        let wall = Wall(name: "边缘条测试", isDefault: true)
+        let note = Note(wallID: wall.id, text: "边缘条开关测试")
+        store.loadDemo(notes: [note], walls: [wall])
+        let controller = EdgeDeckController.shared
+        controller.attach(store: store)
+
+        var failures = 0
+        func check(_ name: String, _ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(0.5)
+            while !predicate() && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            let passed = predicate()
+            print(passed ? "✓ \(name)" : "✗ \(name)")
+            if !passed { failures += 1 }
+        }
+        func visiblePanel() -> EdgePanel? {
+            NSApp.windows.compactMap { $0 as? EdgePanel }.first { $0.isVisible }
+        }
+
+        check("启动时已关闭的边缘条保持隐藏") { visiblePanel() == nil }
+        store.edgeEnabled = true
+        check("开启边缘条时显示细条") { visiblePanel() != nil }
+        store.edgeEnabled = false
+        check("关闭边缘条时隐藏面板") { visiblePanel() == nil }
+        store.edgeEnabled = true
+        check("再次开启时恢复细条") { visiblePanel() != nil }
+        if visiblePanel() != nil {
+            controller.hoverChanged(true)
+            check("恢复后的边缘条可以展开") {
+                (visiblePanel()?.frame.width ?? 0) > EdgeDeckGeom.restWidth + EdgeDeckGeom.overshoot
+            }
+        }
+
+        if let other = store.add(text: "另外一张便签", paper: .blue, tag: "", wallID: wall.id) {
+            controller.pull(note.id)
+            check("可以抽出便签") { controller.model.phase.pulledID == note.id }
+            store.delete(note.id)
+            check("抽出的便签被删除时收起，其他便签仍可访问") {
+                controller.model.phase == .rest && visiblePanel() != nil
+            }
+            store.delete(other.id)
+        } else {
+            check("创建第二张测试便签") { false }
+        }
+        check("最后一张可显示便签被删除时隐藏边缘条") { visiblePanel() == nil }
+        _ = store.add(text: "新便签", paper: .yellow, tag: "", wallID: wall.id)
+        check("新增可显示便签时恢复边缘条") { visiblePanel() != nil }
+        store.edgeEnabled = false
+        store.edgeEnabled = true
+        store.edgeEnabled = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        check("快速切换后以最终关闭状态为准") { visiblePanel() == nil }
+        exit(failures == 0 ? 0 : 1)
+    }
+}
+
 // 边缘条：把三态跑起来做几何断言 + 供外部截屏取证（不注入任何系统事件）
 if args.contains("--edgetest") {
     MainActor.assumeIsolated {
@@ -622,7 +685,6 @@ if args.contains("--edgetest") {
         NSApp.setActivationPolicy(.regular)
 
         let es = AppStore.demo()
-        es.edgeMode = .recent
         EdgeDeckController.shared.attach(store: es)
         let ctl = EdgeDeckController.shared
 
@@ -1966,7 +2028,6 @@ if args.contains("--clickfliptest") {
         CGAssociateMouseAndMouseCursorPosition(1)
 
         let store = AppStore.demo()
-        store.edgeMode = .recent
         let ctl = EdgeDeckController.shared
         ctl.attach(store: store)
         ctl.model.phase = .fan

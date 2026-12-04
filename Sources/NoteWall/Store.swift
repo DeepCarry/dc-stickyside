@@ -65,11 +65,7 @@ struct Archive: Codable {
     // 刘海悬浮窗（Notch，0.3.15）：nil = 开，默认开启
     var notchEnabled: Bool? = nil
     var edgeSide: EdgeSide? = nil
-    var edgeMode: EdgeMode? = nil
     var edgeCount: Int? = nil
-    /// 钉住模式下显示哪些便签，数组顺序即显示顺序。放存档而不放 Note 字段：
-    /// Note 的解码牵一发动全身，存档加一个 Optional 数组才是向前兼容的改法。
-    var edgePinnedIds: [UUID]? = nil
     /// 钉到桌面的便签（桌面钉住，Task 1）：noteID + 桌面窗口 frame / 显示器 / 置顶。
     /// Optional，见上面注释——老存档没有这一项。
     var desktopPins: [DesktopPin]? = nil
@@ -131,10 +127,8 @@ final class AppStore: ObservableObject {
     /// 刘海悬浮窗总开关（0.3.15）。默认开；关掉后刘海入口彻底不响应，别的软件可以用刘海。
     @Published var notchEnabled: Bool = true { didSet { scheduleSave() } }
     @Published var edgeSide: EdgeSide = .right { didSet { scheduleSave() } }
-    @Published var edgeMode: EdgeMode = .recent { didSet { scheduleSave() } }
-    /// 最近编辑模式下最多显示几张
+    /// 边缘条最多显示几张最近编辑的便签
     @Published var edgeCount: Int = 8 { didSet { scheduleSave() } }
-    @Published private(set) var edgePinnedIds: [UUID] = [] { didSet { scheduleSave() } }
     /// 首次 Toast 只出现一次
     @Published var edgeIntroduced: Bool = false { didSet { scheduleSave() } }
 
@@ -326,9 +320,7 @@ final class AppStore: ObservableObject {
             edgeEnabled = a.edgeEnabled ?? true
             notchEnabled = a.notchEnabled ?? true
             edgeSide = a.edgeSide ?? .right
-            edgeMode = a.edgeMode ?? .recent
             edgeCount = a.edgeCount ?? 8
-            edgePinnedIds = a.edgePinnedIds ?? []
             // Task 2（Task 1 复查 Minor 5）+ Task 5（Task 2 Minor 2、Task 3 Minor M6 跟进）：
             // 脏 pin 不进内存、也不再落盘。过滤规则见 validDesktopPins（只留 frame 完整
             // 且有限、指向一张还活着没锁的便签、且 noteID 第一次出现的 pin）。
@@ -394,9 +386,7 @@ final class AppStore: ObservableObject {
         a.edgeEnabled = edgeEnabled
         a.notchEnabled = notchEnabled
         a.edgeSide = edgeSide
-        a.edgeMode = edgeMode
         a.edgeCount = edgeCount
-        a.edgePinnedIds = edgePinnedIds.isEmpty ? nil : edgePinnedIds
         a.desktopPins = desktopPins.isEmpty ? nil : desktopPins
         a.edgeIntroduced = edgeIntroduced
         a.desktopScreenShareTipShown = desktopScreenShareTipShown
@@ -1225,53 +1215,9 @@ final class AppStore: ObservableObject {
     /// 出现在边缘的便签。安全规则比主窗口更严：锁定与回收站在数据层就排除——
     /// 边缘条是「路过就能看到」的界面，不能成为锁定内容的泄漏口。
     var edgeNotes: [Note] {
-        let pool = notes.filter { $0.deletedAt == nil && !$0.isLocked }
-        switch edgeMode {
-        case .recent:
-            return Array(pool.sorted { $0.updatedAt > $1.updatedAt }.prefix(edgeCount))
-        case .pinned:
-            // 数组顺序即显示顺序；compactMap 顺手清掉已被彻底删除的 id
-            return edgePinnedIds.compactMap { id in pool.first { $0.id == id } }
-        }
-    }
-
-    func isEdgePinned(_ id: UUID) -> Bool { edgePinnedIds.contains(id) }
-
-    /// 钉住 / 取消钉住，均可撤销。
-    /// 最近编辑模式下钉住不立即改变边缘内容，Toast 给一个「切过去看看」的入口。
-    func toggleEdgePin(_ id: UUID) {
-        guard notes.contains(where: { $0.id == id }) else { return }
-        let before = edgePinnedIds
-        var after = edgePinnedIds
-        let pinning: Bool
-        if let k = after.firstIndex(of: id) {
-            after.remove(at: k)
-            pinning = false
-        } else {
-            after.append(id)
-            pinning = true
-        }
-        edgePinnedIds = after
-        pushUndo(UndoStep(title: pinning ? "钉到屏幕边缘" : "从边缘移除",
-                          undo: { [weak self] in self?.setEdgePins(before) },
-                          redo: { [weak self] in self?.setEdgePins(after) }))
-        if pinning {
-            if edgeMode == .pinned {
-                ToastCenter.shared.show("已钉到屏幕\(edgeSide == .right ? "右" : "左")缘")
-            } else {
-                ToastCenter.shared.show("已加入边缘钉住区", actionTitle: "切过去看") { [weak self] in
-                    self?.edgeMode = .pinned
-                }
-            }
-        } else {
-            ToastCenter.shared.show("已从屏幕边缘移除")
-        }
-        saveNow()
-    }
-
-    private func setEdgePins(_ ids: [UUID]) {
-        edgePinnedIds = ids
-        saveNow()
+        let recent = notes.filter { $0.deletedAt == nil && !$0.isLocked }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        return Array(recent.prefix(edgeCount))
     }
 
     // MARK: 桌面钉住（Task 1）

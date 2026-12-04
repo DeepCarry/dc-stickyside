@@ -175,8 +175,6 @@ struct NoteCard: View {
     var isTemporarilyUnlocked: Bool = false
     var onMoveToWall: (UUID) -> Void = { _ in }
     var onDragBegin: () -> Void = {}
-    var onToggleEdge: () -> Void = {}
-    var isEdgePinned: Bool = false
     var canLock: Bool = true
     var showCheckCount: Bool = true
     /// 墙上微转（按 id 哈希恒定角度）。紧凑行 / 边缘 / 刘海不转。
@@ -563,10 +561,6 @@ struct NoteCard: View {
         Button(isDesktopPinned ? "从桌面取下" : "钉到桌面", action: onToggleDesktopPin)
             .disabled(!canDesktopPin && !isDesktopPinned)
         Button(note.favorite ? "取消收藏" : "收藏", action: onFavorite)
-        // 锁定的便签不给这个入口：边缘条是「路过就能看到」的地方，安全规则比主窗口更严
-        if !note.isLocked {
-            Button(isEdgePinned ? "从屏幕边缘移除" : "钉到屏幕边缘", action: onToggleEdge)
-        }
         if walls.count > 1 {
             Menu("移动到墙") {
                 ForEach(walls) { w in
