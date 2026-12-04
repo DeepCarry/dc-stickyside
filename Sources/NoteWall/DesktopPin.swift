@@ -2,16 +2,6 @@ import SwiftUI
 import AppKit
 import Combine
 
-// MARK: - 桌面钉住窗口（Task 2 + Task 3）
-//
-// 一张钉住的便签一个独立 NSPanel，层级默认桌面+1（壁纸上面、桌面图标下面），
-// 手动置顶后升到 .floating。内容是 Task 3 的 PinnedNoteView（拖拽条 + 置顶开关 +
-// 取下按钮 + liveSave 详情编辑器），Task 2 的 EmptyView 占位已换掉（Ruling 4）。
-// 样式照 CapturePanel（Capture.swift:33）与 EdgePanel（EdgeDeck.swift:178）：
-// .borderless + .nonactivatingPanel，canBecomeKey = true（Task 0 Spike 已验证
-// 桌面+1 层级的面板可以成为 key 窗口并接受输入，设计 §7）。
-// 本机（Linux VM）无 Swift 工具链、无 macOS，编译未验证——以 Mac 上构建为准。
-
 // MARK: - 面板
 
 final class DesktopPinPanel: NSPanel {
@@ -31,8 +21,7 @@ final class DesktopPinPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isOpaque = false
         backgroundColor = .clear
-        // 阴影必须关掉：透明内容 + 无边框窗口时，系统按窗口矩形画方形阴影，
-        // 四个直角会压在圆角卡片外面（同 CapturePanel 的理由）。阴影由 SwiftUI 自绘。
+        // Keep the transparent corners free of rectangular window shadows.
         hasShadow = false
         isMovableByWindowBackground = false
         // App 退到后台时钉住的便签不能跟着消失：回到桌面才看到它们，
@@ -42,6 +31,11 @@ final class DesktopPinPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown && !isKeyWindow { makeKey() }
+        super.sendEvent(event)
+    }
 }
 
 // MARK: - 控制器
@@ -50,10 +44,9 @@ final class DesktopPinPanel: NSPanel {
 final class DesktopPinController {
     static let shared = DesktopPinController()
 
-    /// 默认层级：桌面+1。kCGDesktopWindowLevel 本身在壁纸下面、看不见，
-    /// +1 才是可见层（和 Task 0 探针同一算法，main.swift 的 --desktoptest-spike 分支）。
+    /// Above Finder and the desktop input surfaces, below ordinary app windows.
     static var desktopLevel: NSWindow.Level {
-        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow) + 1))
+        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow) + 1))
     }
 
     private weak var store: AppStore?
@@ -382,33 +375,16 @@ extension NSScreen {
     }
 }
 
-// MARK: - 桌面详情页（Task 3）
-//
-// VStack(spacing: 0)：顶栏（拖拽 + 置顶 + 取下，常驻可见）＋ 复用的墙详情编辑器
-// （liveSave + flexibleWidth，关掉它自己的 ×）＋ 右下角缩放手柄（常驻可见）。
-// 只有顶栏能拖动：内容区从不拖动，点内容就是编辑（设计 §5 第 2 条）；
-// 置顶 / 取下 / 缩放手柄也常驻可见，绝不 hover 才出现（设计 §5 第 2–4 条、§6.3）。
-// 背景是不透明便签纸色 + SwiftUI 自绘阴影，任何壁纸上字都可读（设计 §6.1；
-// 毛玻璃层 2026-12-03 Task 3 复查已删，见 §6.1）。
+// MARK: - 桌面详情页
+
 struct PinnedNoteView: View {
     @EnvironmentObject private var store: AppStore
     let note: Note
 
-    /// 顶栏拖拽要调 window.performDrag(with:)：SwiftUI 手势拿不到 NSEvent，
-    /// 所以窗口句柄由 WindowAccessor（NoteWallApp.swift）探出来，存在这里。
-    @State private var window: NSWindow?
-    /// 缩放手柄拖动起点的窗口 frame：拖动中只改窗口 frame，松手才写 store
-    ///（updateDesktopFrame 里有落盘，每动一格都写盘太重）。
-    @State private var resizeStartFrame: CGRect?
-
-    /// 墙里最新的那份：拖拽条的 tag / 纸色 / 置顶态都跟着 store 走，
-    /// 不用建面板那一刻的快照——syncPins 同 store 下不重建 contentView，
-    /// 所以快照会旧；environmentObject 的 store 是活的，这里每次渲染都重读。
-    /// 注意：NoteDetailSheet 的草稿箱（box）仍用建视图时的 note 初始化，
-    /// 墙里改字不会中途冲掉桌面正在敲的字（和墙里详情页的草稿模型一致）。
     private var liveNote: Note {
         store.notes.first(where: { $0.id == note.id }) ?? note
     }
+
     private var isOnTop: Bool {
         store.desktopPins.first(where: { $0.noteID == note.id })?.alwaysOnTop ?? false
     }
@@ -416,59 +392,39 @@ struct PinnedNoteView: View {
     var body: some View {
         VStack(spacing: 0) {
             dragBar
-            NoteDetailSheet(note: liveNote, onClose: {}, liveSave: true,
-                            flexibleWidth: true, showCloseButton: false)
-            resizeBar
+            NoteDetailSheet(note: liveNote, onClose: {}, liveSave: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(
-            // 不透明纸色 + SwiftUI 自绘阴影（设计 §6.1，2026-12-03 复查决定）：
-            // 毛玻璃层已删——纸色本身不透明，那层平时就被纸色盖住、看不见，
-            // 留着只是死代码；纸改透明会改纸色相对墙里的呈现，须另行决策，
-            // 不在此轮做。可读性由不透明纸色 + 阴影达成。
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(liveNote.paper.paper)
-            // 阴影由 SwiftUI 自绘：面板 hasShadow = false（同 CapturePanel 的理由，
-            // 系统阴影会在圆角外面画方形），这里按圆角形状画。
-            .shadow(color: .black.opacity(0.25), radius: 12, x: 0, y: 4)
-        )
+        .overlay(alignment: .bottomTrailing) { resizeHandle }
+        .background(liveNote.paper.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    // MARK: 顶栏——唯一能拖动的地方
+    private func finishFrameInteraction(_ window: NSWindow, changed: Bool) {
+        DesktopPinController.shared.endFrameInteraction(note.id)
+        guard changed else { return }
+        store.updateDesktopFrame(note.id, DesktopPinController.snappedFrame(window.frame),
+                                 displayID: window.screen?.displayID)
+    }
 
     private var dragBar: some View {
-        ZStack {
-            // 拖拽层在最底层：点在按钮上走按钮，点在其他地方走 performDrag。
-            // grip / tag 文字关掉 hitTesting，点在字上也能拖（字本身不需要点按）。
+        HStack(spacing: 6) {
             DesktopDragHandleView(
                 onDragStart: { DesktopPinController.shared.beginFrameInteraction(note.id) },
-                onDragEnd: { frame in
-                    // 先清旗再回写：回写触发的 syncPins 要把窗口贴到网格上，
-                    // 旗子还在就会拦住那次 setFrame（见 endFrameInteraction）。
-                    DesktopPinController.shared.endFrameInteraction(note.id)
-                    store.updateDesktopFrame(note.id, DesktopPinController.snappedFrame(frame),
-                                             displayID: nil)
-                })
-            // 必须显式铺满：裸 NSViewRepresentable 不保证占满 ZStack，
-            // 没尺寸的拖拽层等于顶栏大半区域拖不动（Task 3 复查 Blocker B2）。
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 6) {
-                Image(systemName: "line.horizontal.3")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(liveNote.paper.ink.opacity(0.45))
-                    .allowsHitTesting(false)
-                Text(liveNote.tag.isEmpty ? "便签" : liveNote.tag)
-                    .font(.ui(T.auxSize, .medium))
-                    .foregroundStyle(liveNote.paper.ink.opacity(0.7))
-                    .allowsHitTesting(false)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                topToggle
-                unpinButton
-            }
-            .padding(.horizontal, 10)
+                onDragEnd: finishFrameInteraction)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .leading) {
+                    Image(systemName: "line.horizontal.3")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(liveNote.paper.ink.opacity(0.55))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            topToggle
+            unpinButton
         }
-        .frame(height: 28)
-        .background(WindowAccessor { window = $0 })
+        .frame(height: 32)
+        .padding(.horizontal, 10)
     }
 
     /// 置顶开关：一点切换，状态一眼能分清——置顶时是深色实心底 + 纸色字，
@@ -513,27 +469,21 @@ struct PinnedNoteView: View {
         .help("从桌面取下（便签还留在墙里）")
     }
 
-    // MARK: 缩放手柄——右下角，常驻可见
-
-    private var resizeBar: some View {
-        HStack {
-            Spacer(minLength: 0)
-            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(liveNote.paper.ink.opacity(0.45))
-                .frame(width: 28, height: 22)
-                .contentShape(Rectangle())
-                .gesture(resizeGesture)
-        }
-        .frame(height: 22)
+    private var resizeHandle: some View {
+        DesktopResizeHandleView(
+            onResizeStart: { DesktopPinController.shared.beginFrameInteraction(note.id) },
+            onResizeEnd: finishFrameInteraction)
+            .overlay {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(liveNote.paper.ink.opacity(0.55))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: 28, height: 28)
+            .help("拖动以调整便签大小")
     }
 
-    /// 右下角缩放的 frame 算法（Task 3 复查 Blocker B1 修正）：
-    /// 顶边固定不动——往下拉（translation.height > 0）是长高，底边往下走；
-    /// 往上拉是缩短，底边往上走。旧算法是 `start.height - translation.height`
-    /// 且 origin 不动：往下拉反而缩短、顶边跟着往下掉，手柄脱离光标。
-    /// 下限夹到 280×200 时同一公式仍保顶边不动。
-    /// 抽成静态函数是给 --desktoptest 断言用的（手势本身无法在测试里直接驱动）。
     static func resizedFrame(start: CGRect, translation: CGSize) -> CGRect {
         let width = max(start.width + translation.width,
                         AppStore.desktopPinMinSize.width)
@@ -545,76 +495,76 @@ struct PinnedNoteView: View {
         return frame
     }
 
-    /// 拖动中直接改窗口 frame（不经过 store，不落盘）；松手才调
-    /// store.updateDesktopFrame 持久化——280×200 下限由它最后再夹一次。
-    private var resizeGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { value in
-                guard let window else { return }
-                if resizeStartFrame == nil {
-                    resizeStartFrame = window.frame
-                    // M7：缩放一开始就立旗，墙里 keystroke 触发的 syncPins
-                    // 在这期间不对这张窗调 setFrame，不会把缩放拖到一半的窗口拽回旧 frame。
-                    DesktopPinController.shared.beginFrameInteraction(note.id)
-                }
-                guard let start = resizeStartFrame else { return }
-                window.setFrame(Self.resizedFrame(start: start,
-                                                  translation: value.translation),
-                                display: true)
-            }
-            .onEnded { _ in
-                // 先清旗再回写（同拖拽条的 onDragEnd），再把松手位置贴到 20pt 网格。
-                DesktopPinController.shared.endFrameInteraction(note.id)
-                if let window {
-                    store.updateDesktopFrame(note.id, DesktopPinController.snappedFrame(window.frame),
-                                             displayID: nil)
-                }
-                resizeStartFrame = nil
-            }
-    }
 }
 
-/// 顶栏的拖拽层：一个透明 NSView，mouseDown 里调 window.performDrag(with:)。
-/// SwiftUI 的 DragGesture 拿不到 NSEvent，performDrag 必须在 mouseDown 里调，
-/// 所以这里用 NSViewRepresentable 而不用手势（手势改窗口 origin 是另一条路，
-/// 但拿不到系统拖拽的 Space 跟随行为）。
-/// 放在 ZStack 最底层：按钮在它上面，照常点按；grip / tag 文字关了 hitTesting，
-/// 点在字上也落到这里。
-/// 注意：这里特意不用 private——--desktoptest 要按类型找到底下的
-/// DesktopDragHandleNSView，断言它的 frame 铺满顶栏（Task 3 复查 B2）。
 struct DesktopDragHandleView: NSViewRepresentable {
-    var onDragStart: (() -> Void)?
-    var onDragEnd: ((CGRect) -> Void)?
+    var onDragStart: () -> Void
+    var onDragEnd: (NSWindow, Bool) -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        let v = DesktopDragHandleNSView()
-        v.onDragStart = onDragStart
-        v.onDragEnd = onDragEnd
-        return v
+    func makeNSView(context: Context) -> DesktopDragHandleNSView {
+        DesktopDragHandleNSView()
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let handle = nsView as? DesktopDragHandleNSView else { return }
+    func updateNSView(_ handle: DesktopDragHandleNSView, context: Context) {
         handle.onDragStart = onDragStart
         handle.onDragEnd = onDragEnd
     }
 
     final class DesktopDragHandleNSView: NSView {
         var onDragStart: (() -> Void)?
-        var onDragEnd: ((CGRect) -> Void)?
+        var onDragEnd: ((NSWindow, Bool) -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         override func mouseDown(with event: NSEvent) {
-            // 窗口不在时不立旗：onDragStart 立了旗、onDragEnd 不跑，旗子就漏了，
-            // syncPins 从此再也不调这张窗的 frame。实践中视图一定在面板里，
-            // 这里只是把“立旗必有对应的清旗”写死。
             guard let window else { return }
-            // M7：performDrag 是同步的（松开才返回），开始前立旗；
-            // 清旗在调用方的 onDragEnd 里（回写 frame 也在那里，
-            // 顺序必须是「清旗 → 回写」）。
+            let start = window.frame
             onDragStart?()
             window.performDrag(with: event)
-            // performDrag 是同步的：鼠标松开才返回，回来时窗口已经停在新位置，
-            // 这时把 frame 写回 store（updateDesktopFrame 里夹 280×200 下限 + 落盘）。
-            onDragEnd?(window.frame)
+            onDragEnd?(window, window.frame != start)
+        }
+    }
+}
+
+struct DesktopResizeHandleView: NSViewRepresentable {
+    var onResizeStart: () -> Void
+    var onResizeEnd: (NSWindow, Bool) -> Void
+
+    func makeNSView(context: Context) -> Handle {
+        Handle()
+    }
+
+    func updateNSView(_ handle: Handle, context: Context) {
+        handle.onResizeStart = onResizeStart
+        handle.onResizeEnd = onResizeEnd
+    }
+
+    final class Handle: NSView {
+        var onResizeStart: (() -> Void)?
+        var onResizeEnd: ((NSWindow, Bool) -> Void)?
+        private var start: (frame: CGRect, pointer: CGPoint)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            start = (window.frame, window.convertPoint(toScreen: event.locationInWindow))
+            onResizeStart?()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let start else { return }
+            let point = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrame(PinnedNoteView.resizedFrame(
+                start: start.frame,
+                translation: CGSize(width: point.x - start.pointer.x, height: start.pointer.y - point.y)
+            ), display: true)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let window, let start else { return }
+            self.start = nil
+            onResizeEnd?(window, window.frame != start.frame)
         }
     }
 }

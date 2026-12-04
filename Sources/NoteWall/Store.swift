@@ -1330,11 +1330,13 @@ final class AppStore: ObservableObject {
     /// 桌面窗口拖动 / 缩放后回写 frame。宽高夹到最小 280×200，位置不动。
     func updateDesktopFrame(_ id: UUID, _ frame: CGRect, displayID: UInt32?) {
         guard let k = desktopPins.firstIndex(where: { $0.noteID == id }) else { return }
-        desktopPins[k].frame = [Double(frame.origin.x), Double(frame.origin.y),
-                                Double(max(frame.size.width, Self.desktopPinMinSize.width)),
-                                Double(max(frame.size.height, Self.desktopPinMinSize.height))]
-        // displayID 是 nil 时不动：拖动回写只带 frame，不能把已记的显示器清掉。
-        if let displayID { desktopPins[k].displayID = displayID }
+        var pin = desktopPins[k]
+        pin.frame = [Double(frame.origin.x), Double(frame.origin.y),
+                     Double(max(frame.size.width, Self.desktopPinMinSize.width)),
+                     Double(max(frame.size.height, Self.desktopPinMinSize.height))]
+        if let displayID { pin.displayID = displayID }
+        // Publish the frame and display together so the controller clamps against the new display.
+        desktopPins[k] = pin
         saveNow()
     }
 

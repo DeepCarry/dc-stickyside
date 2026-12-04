@@ -1034,30 +1034,30 @@ if args.contains("--desktoptest") {
         // Task 5：新面板有 0.25s 飞入动画，0.3s 只剩 50ms 余量给 animator 落点；
         // 放到 0.6s——下面断言的是落点后的 frame，不是飞行途中的某一帧。
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-        let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow) + 1))
+        let desktopLevel = DesktopPinController.desktopLevel
         func pinWindows() -> [DesktopPinPanel] {
             NSApp.windows.compactMap { $0 as? DesktopPinPanel }.filter(\.isVisible)
         }
-        // (a) 钉住后 NSApp.windows 里有一个可见窗口，层级桌面+1，frame 等于保存的 frame
+        // (a) 钉住后 NSApp.windows 里有一个可见窗口，层级在桌面交互层和普通窗口之间，frame 等于保存的 frame
         check("(a) pin 后 NSApp.windows 里有一个桌面钉住窗口", pinWindows().count == 1)
         if let w = pinWindows().first {
             check("(a) 钉住窗口可见", w.isVisible)
-            check("(a) 钉住窗口在桌面+1 层", w.level == desktopLevel)
+            check("(a) 钉住窗口在桌面便签层", w.level == desktopLevel)
             check("(a) 钉住窗口 frame 等于保存的 frame",
                   w.frame == AppStore.desktopPinDefaultFrame)
         } else {
             check("(a) 钉住窗口可见", false)
-            check("(a) 钉住窗口在桌面+1 层", false)
+            check("(a) 钉住窗口在桌面便签层", false)
             check("(a) 钉住窗口 frame 等于保存的 frame", false)
         }
-        // (b) 置顶切到 .floating，取消置顶回到桌面+1
+        // (b) 置顶切到 .floating，取消置顶回到桌面便签层
         DesktopPinController.shared.setAlwaysOnTop(pinNote.id, true)
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         check("(b) setAlwaysOnTop(true) 后窗口升到 .floating",
               pinWindows().first?.level == .floating)
         DesktopPinController.shared.setAlwaysOnTop(pinNote.id, false)
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        check("(b) setAlwaysOnTop(false) 后窗口回到桌面+1",
+        check("(b) setAlwaysOnTop(false) 后窗口回到桌面便签层",
               pinWindows().first?.level == desktopLevel)
         // AppKit keeps retained panels in NSApp.windows even after close().
         let removedPanel = pinWindows().first
@@ -1067,7 +1067,7 @@ if args.contains("--desktoptest") {
               removedPanel?.isVisible == false && pinWindows().isEmpty
                 && !DesktopPinController.shared.managesPanel(for: pinNote.id))
 
-        // Task 3：桌面详情页——liveSave 实时保存 + flexibleWidth 自适应高度，
+        // Task 3：桌面详情页——实时保存与自适应高度，
         // 墙里默认 NoteDetailSheet 行为不变。
         // (a) live save：钉一张便签，在桌面编辑器里敲一个字，1 秒内 store 里
         // 的正文就变了，且全程没点保存/关闭（面板写回后还可见）。
@@ -1122,10 +1122,45 @@ if args.contains("--desktoptest") {
                                   width: 360, height: 500), display: true)
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             let h500 = findView(PlainTextScrollView.self, in: panel.contentView)?.frame.height ?? 0
-            check("(b) flexibleWidth：窗口 280→500 时编辑器长高（\(Int(h280))→\(Int(h500))）",
+            check("(b) 自适应高度：窗口 280→500 时编辑器长高（\(Int(h280))→\(Int(h500))）",
                   h500 > h280)
         } else {
-            check("(b) flexibleWidth：找到 liveSave 测试的面板", false)
+            check("(b) 自适应高度：找到 liveSave 测试的面板", false)
+        }
+        // A pinned note must fit and scroll in the smallest supported window.
+        let longText = (1...35).map { "第 \($0) 行 · 桌面便签滚动测试" }.joined(separator: "\n")
+        let compactFrame = CGRect(x: 120, y: 120, width: 280, height: 200)
+        if let longNote = demo.add(text: longText, paper: .yellow, tag: "想法") {
+            demo.pinToDesktop(longNote.id, frame: compactFrame)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            if let panel = pinWindows().first(where: { $0.noteID == longNote.id }),
+               let host = panel.contentView,
+               let scroll = findView(PlainTextScrollView.self, in: host),
+               let editor = scroll.documentView as? NSTextView {
+                check("桌面便签在桌面交互层上方、普通窗口下方",
+                      panel.level.rawValue > Int(CGWindowLevelForKey(.desktopIconWindow))
+                        && panel.level.rawValue < NSWindow.Level.normal.rawValue)
+                panel.layoutIfNeeded()
+                let viewport = scroll.convert(scroll.bounds, to: host)
+                check("最小尺寸下正文视口完整落在面板内并为顶栏、页脚留出空间",
+                      viewport.minY >= 24 && viewport.maxY <= host.bounds.height - 28
+                        && viewport.height >= 55 && host.bounds.contains(viewport))
+                check("长正文提供垂直滚动条", scroll.hasVerticalScroller)
+                check("正文接收未激活窗口的首次点击", editor.acceptsFirstMouse(for: nil))
+                editor.scrollRangeToVisible(NSRange(location: (longText as NSString).length, length: 0))
+                check("最小尺寸下长正文可滚到末尾", scroll.contentView.bounds.minY > 0)
+
+                var wallEdit = longNote
+                wallEdit.text += "\n从便签墙加的结尾"
+                demo.update(wallEdit)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+                check("桌面无待保存文字时同步便签墙的正文更新", editor.string == wallEdit.text)
+            } else {
+                check("最小尺寸下找到长正文编辑器", false)
+            }
+            demo.unpinFromDesktop(longNote.id)
+        } else {
+            check("创建长正文测试便签", false)
         }
         // (d) resize frame 数学：往下拉长高、顶边不动；往上拉缩短、顶边不动；
         // 夹到下限时顶边仍不动（Task 3 复查 Blocker B1：旧算法往下拉是缩短、
@@ -1145,16 +1180,14 @@ if args.contains("--desktoptest") {
                                                  translation: CGSize(width: -500, height: -500))
         check("(d) resize：夹到 280×200 下限时顶边仍不动",
               rClamp.width == 280 && rClamp.height == 200 && rClamp.maxY == rStart.maxY)
-        // (e) 拖拽层铺满顶栏：裸 NSViewRepresentable 不保证占满 ZStack，
-        // 没尺寸的拖拽层等于顶栏大半区域拖不动（Task 3 复查 Blocker B2）。
         if let panel = pinWindows().first(where: { $0.noteID == liveNote.id }),
            let drag = findView(DesktopDragHandleView.DesktopDragHandleNSView.self,
                                in: panel.contentView) {
-            check("(e) 拖拽层铺满顶栏（宽 = 窗宽，高 = 28）",
-                  abs(drag.frame.width - panel.frame.width) < 1.0
-                    && abs(drag.frame.height - 28) < 0.5)
+            check("顶栏拖动区覆盖左侧，且为右侧按钮留出空间",
+                  drag.frame.width >= panel.frame.width * 0.65
+                    && drag.frame.width < panel.frame.width && abs(drag.frame.height - 32) < 0.5)
         } else {
-            check("(e) 找到顶栏拖拽层 NSView", false)
+            check("找到顶栏拖动区", false)
         }
         demo.unpinFromDesktop(liveNote.id)
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
