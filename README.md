@@ -22,7 +22,7 @@ StickySide is a lightweight sticky notes and productivity app for macOS. Capture
 
 ## 下载与安装
 
-到 [Releases](https://github.com/DeepCarry/dc-notewall/releases) 下载最新版 DMG，打开后把「随手贴」拖进 Applications 即可。
+到 [Releases](https://github.com/DeepCarry/dc-stickyside/releases) 下载最新版 DMG，打开后把「随手贴」拖进 Applications 即可。
 
 系统要求：macOS 14+，Apple 芯片。
 
@@ -37,7 +37,7 @@ StickySide is a lightweight sticky notes and productivity app for macOS. Capture
 ./tools/test.sh   # 运行自动化检查
 ```
 
-推送到 `main` 分支后，GitHub Actions 会自动构建并把安装包发布到 Releases。
+推送到 `main` 分支后，GitHub Actions 会自动构建。带 `[release]` 的主分支提交会把安装包发布到 Releases。
 
 ## 文档
 
