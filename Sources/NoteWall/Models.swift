@@ -89,6 +89,17 @@ struct Note: Codable, Identifiable, Hashable {
     }
 }
 
+/// 钉到桌面的便签（桌面钉住，Task 1）。和墙钉住 `Note.isPinned`（▲）是两回事，
+/// 绝不复用：桌面钉住带窗口 frame / 显示器 / 置顶，是独立的状态。
+/// frame 是 [x, y, w, h]，和 `Archive.captureFrame` 同一写法。
+struct DesktopPin: Codable, Hashable {
+    var noteID: UUID
+    var frame: [Double]          // [x, y, w, h]
+    var displayID: UInt32? = nil
+    var alwaysOnTop: Bool = false
+    var pinnedAt: Date = Date()
+}
+
 struct Wall: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var name: String

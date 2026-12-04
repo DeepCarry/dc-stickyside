@@ -47,7 +47,7 @@ jobs:
         # 自检红了也能一路绿到发版（P1-13）。
         run: |
           BIN="StickySide.app/Contents/MacOS/NoteWall"
-          for flag in --selftest --locktest --copytest --menutest --hotkeys --cursortest --imagetest; do
+          for flag in --selftest --locktest --copytest --menutest --hotkeys --cursortest --imagetest --edgevisibilitytest --desktoptest --desktoptest-spike; do
             echo "=== selftest $flag ==="
             "$BIN" "$flag"
           done

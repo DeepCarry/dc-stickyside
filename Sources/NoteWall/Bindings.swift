@@ -216,6 +216,8 @@ struct PlainTextEditor: NSViewRepresentable {
     let fontSize: CGFloat
     let ink: Color
     var focusOnAppear = false
+    var showsVerticalScroller = false
+    var acceptsFirstClick = false
     /// 外部想让它获得焦点时 +1（比如点「新建便签」）。focusOnAppear 只管挂载那一次。
     var focusToken: Int = 0
     /// 需要在点击时直接读实时文本的编辑器才传（英雄纸）；不传的编辑器行为不变。
@@ -230,15 +232,14 @@ struct PlainTextEditor: NSViewRepresentable {
         sv.drawsBackground = false
         sv.backgroundColor = .clear
         sv.contentView.drawsBackground = false
-        sv.hasVerticalScroller = false
+        sv.hasVerticalScroller = showsVerticalScroller
         sv.hasHorizontalScroller = false
         sv.autohidesScrollers = true
         sv.scrollerStyle = .overlay
         sv.borderType = .noBorder
 
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0,
-                                          width: sv.contentSize.width,
-                                          height: sv.contentSize.height))
+        let frame = NSRect(origin: .zero, size: sv.contentSize)
+        let tv = acceptsFirstClick ? FirstClickTextView(frame: frame) : NSTextView(frame: frame)
         tv.isEditable = true
         tv.isSelectable = true
         tv.isRichText = false
@@ -312,6 +313,10 @@ struct PlainTextEditor: NSViewRepresentable {
     static func dismantleNSView(_ sv: PlainTextScrollView, coordinator: PlainTextCoordinator) {
         (sv.documentView as? NSTextView)?.delegate = nil
     }
+}
+
+private final class FirstClickTextView: NSTextView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class PlainTextScrollView: NSScrollView {

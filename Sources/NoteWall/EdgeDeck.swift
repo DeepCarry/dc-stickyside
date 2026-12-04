@@ -11,20 +11,6 @@ enum EdgeSide: String, Codable, CaseIterable, Identifiable {
     var title: String { self == .left ? "左侧" : "右侧" }
 }
 
-/// 边缘条里放什么。两种模式互斥可切换（D1）：
-/// 钉住的永远在、最近编辑的自动补——「钉住优先混合」会让用户搞不懂为什么有的签消失了。
-enum EdgeMode: String, Codable, CaseIterable, Identifiable {
-    case recent, pinned
-    var id: String { rawValue }
-    var title: String { self == .recent ? "最近编辑" : "手动钉住" }
-    var hint: String {
-        switch self {
-        case .recent: return "自动跟着你最近动过的便签走"
-        case .pinned: return "只显示你从卡片「⋯」菜单里钉上来的便签"
-        }
-    }
-}
-
 // MARK: - 三态
 
 enum EdgeDeckPhase: Equatable {
@@ -220,21 +206,12 @@ final class EdgeDeckController {
         guard self.store == nil else { return }
         self.store = store
 
-        store.$edgeEnabled
-            .sink { [weak self] on in on ? self?.show() : self?.teardown() }
-            .store(in: &cancellables)
-        store.$edgeSide
+        // @Published emits before the properties are assigned. Synchronize the panel
+        // on the next main-queue turn using the committed settings and note list.
+        Publishers.CombineLatest4(store.$edgeEnabled, store.$edgeSide, store.$edgeCount, store.$notes)
             .dropFirst()
-            .sink { [weak self] _ in self?.reposition(animated: false) }
-            .store(in: &cancellables)
-        // 便签集合变化影响「要不要显示」：最近模式下一条都没有时整条隐藏，
-        // 比显示一根空胶囊诚实——没有内容的东西不该占屏幕。
-        store.$notes
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateVisibility() }
-            .store(in: &cancellables)
-        store.$edgeMode
-            .dropFirst()
-            .sink { [weak self] _ in self?.updateVisibility(); self?.reposition(animated: false) }
             .store(in: &cancellables)
 
         screenObserver = NotificationCenter.default.addObserver(
@@ -250,40 +227,42 @@ final class EdgeDeckController {
             MainActor.assumeIsolated { self?.reposition(animated: false) }
         }
 
-        if store.edgeEnabled { show() }
+        updateVisibility()
     }
 
     // MARK: 显示 / 隐藏
 
-    func show() {
-        guard let store, store.edgeEnabled else { return }
-        ensurePanel()
-        updateVisibility()
+    private func updateVisibility() {
+        guard let store else { return }
+        guard store.edgeEnabled, !store.edgeNotes.isEmpty else {
+            if panel?.isVisible == true { teardown() }
+            return
+        }
+        if let pulledID = model.phase.pulledID,
+           !store.notes.contains(where: { $0.id == pulledID && !$0.isLocked && $0.deletedAt == nil }) {
+            collapse()
+        }
+        ensurePanel(store: store)
         reposition(animated: false)
+        if panel?.isVisible == false { panel?.orderFront(nil) }
     }
 
-    func teardown() {
+    private func teardown() {
         collapseWork?.cancel()
+        collapseWork = nil
         flushSave()
         stopMonitors()
+        panel?.allowKey = false
         model.phase = .rest
         model.frozenOrder = nil
         panel?.orderOut(nil)
     }
 
-    private func updateVisibility() {
-        guard let panel, let store else { return }
-        // 最近模式下没有可显示的便签 → 整条消失；钉住模式留着（空签负责引导）
-        let visible = store.edgeEnabled && (store.edgeMode == .pinned || !store.edgeNotes.isEmpty)
-        if visible { panel.orderFront(nil) } else { panel.orderOut(nil) }
-        if visible { reposition(animated: false) }
-    }
-
-    private func ensurePanel() {
+    private func ensurePanel(store: AppStore) {
         guard panel == nil else { return }
         let p = EdgePanel()
         let view = EdgeDeckView(
-            store: store ?? AppContext.shared.store,
+            store: store,
             model: model,
             onHover: { [weak self] inside in self?.hoverChanged(inside) },
             onPick: { [weak self] id in self?.pull(id) },
@@ -321,8 +300,7 @@ final class EdgeDeckController {
             return CGSize(width: EdgeDeckGeom.restWidth,
                           height: EdgeDeckGeom.restHeight(dashes: max(1, store.edgeNotes.count)))
         case .fan:
-            let requested = store.edgeMode == .pinned ? max(1, store.edgeNotes.count) : store.edgeNotes.count
-            let n = EdgeDeckGeom.stackCapacity(visibleHeight: vf.height, requested: max(1, requested))
+            let n = EdgeDeckGeom.stackCapacity(visibleHeight: vf.height, requested: max(1, store.edgeNotes.count))
             return CGSize(width: EdgeDeckGeom.tabWidth,
                           height: EdgeDeckGeom.stackHeight(count: n) + EdgeDeckGeom.actionBlockHeight)
         case .pull:
@@ -544,8 +522,6 @@ final class EdgeDeckController {
     private func contextAction(_ action: EdgeDeckContextAction) {
         guard let store else { return }
         switch action {
-        case .toggleMode:
-            store.edgeMode = store.edgeMode == .recent ? .pinned : .recent
         case .toggleSide:
             store.edgeSide = store.edgeSide == .right ? .left : .right
         case .openWall:
@@ -566,7 +542,7 @@ final class EdgeDeckController {
 
 /// 右键菜单 / 底部圆钮的动作集合，视图与控制器之间的窄接口
 enum EdgeDeckContextAction {
-    case toggleMode, toggleSide, openWall, newNote, hide
+    case toggleSide, openWall, newNote, hide
 }
 
 // MARK: - 视图
@@ -645,9 +621,6 @@ struct EdgeDeckView: View {
 
     @ViewBuilder
     private var menuItems: some View {
-        Button(store.edgeMode == .recent ? "改为只显示钉住的便签" : "改为显示最近编辑") {
-            onContextAction(.toggleMode)
-        }
         Button(side == .right ? "移到屏幕左侧" : "移到屏幕右侧") {
             onContextAction(.toggleSide)
         }
@@ -704,12 +677,8 @@ struct EdgeDeckView: View {
     /// 只把自己扶正并打一道墨色标记，免得用户以为它凭空消失了。
     private func tabsStack(pulled: UUID?) -> some View {
         ZStack(alignment: side == .right ? .topTrailing : .topLeading) {
-            if notes.isEmpty {
-                emptyHintTab
-            } else {
-                ForEach(Array(notes.enumerated()), id: \.element.id) { idx, n in
-                    tab(n, index: idx, pulled: n.id == pulled)
-                }
+            ForEach(Array(notes.enumerated()), id: \.element.id) { idx, n in
+                tab(n, index: idx, pulled: n.id == pulled)
             }
         }
         // ZStack 不把 offset 算进固有高度：不显式撑开的话，整叠签会被当成
@@ -725,24 +694,6 @@ struct EdgeDeckView: View {
         .shadow(color: .black.opacity(0.34), radius: EdgeDeckGeom.tabShadowRadius,
                 x: side == .right ? -EdgeDeckGeom.tabShadowDX : EdgeDeckGeom.tabShadowDX,
                 y: 4)
-    }
-
-    /// 钉住模式的空态：留一张「空签」做引导，而不是让整条消失（藏着会被当成 bug）
-    private var emptyHintTab: some View {
-        VStack(spacing: 1.5) {
-            verticalChars("钉一张到边缘", ink: Paper.cream.ink.opacity(0.6))
-        }
-        .padding(.vertical, 10)
-        .frame(width: EdgeDeckGeom.tabWidth, height: EdgeDeckGeom.tabHeight)
-        .background(
-            UnevenRoundedRectangle(
-                topLeadingRadius: side == .right ? 7 : 0,
-                bottomLeadingRadius: side == .right ? 7 : 0,
-                bottomTrailingRadius: side == .right ? 0 : 7,
-                topTrailingRadius: side == .right ? 0 : 7,
-                style: .continuous)
-                .fill(Paper.cream.paper.opacity(0.92))
-        )
     }
 
     private func tab(_ note: Note, index: Int, pulled: Bool = false) -> some View {
@@ -797,19 +748,20 @@ struct EdgeDeckView: View {
     ///
     /// 面板的纵向位置跟着它原来那张签走（第 N 张就下移 N 个步进）——
     /// 这样「这张纸是从这一列里抽出来的」在几何上就说得通，不会凭空浮在别处。
+    @ViewBuilder
     private func withdrawn(_ id: UUID) -> some View {
-        let note = store.notes.first(where: { $0.id == id })
-        let paper = note?.paper ?? .cream
-        let idx = notes.firstIndex(where: { $0.id == id }) ?? 0
-        return HStack(alignment: .top, spacing: 0) {
-            if side == .left { tabColumn(pulled: id) }
-            noteBody(note: note, paper: paper)
-                .frame(width: EdgeDeckGeom.noteWidth,
-                       height: EdgeDeckGeom.noteHeight(text: model.draft))
-                .offset(y: CGFloat(idx) * EdgeDeckGeom.tabStep)
-            if side == .right { tabColumn(pulled: id) }
+        if let note = store.notes.first(where: { $0.id == id && !$0.isLocked && $0.deletedAt == nil }) {
+            let idx = notes.firstIndex(where: { $0.id == id }) ?? 0
+            HStack(alignment: .top, spacing: 0) {
+                if side == .left { tabColumn(pulled: id) }
+                noteBody(note: note)
+                    .frame(width: EdgeDeckGeom.noteWidth,
+                           height: EdgeDeckGeom.noteHeight(text: model.draft))
+                    .offset(y: CGFloat(idx) * EdgeDeckGeom.tabStep)
+                if side == .right { tabColumn(pulled: id) }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func tabColumn(pulled: UUID?) -> some View {
@@ -869,31 +821,28 @@ struct EdgeDeckView: View {
         ToastCenter.shared.show(r.toast)
     }
 
-    private func noteBody(note: Note?, paper: Paper) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func noteBody(note: Note) -> some View {
+        let paper = note.paper
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                if let note, !note.tag.isEmpty {
+                if !note.tag.isEmpty {
                     Text(note.tag)
                         .font(.ui(T.captionSize, .medium))
                         .foregroundStyle(paper.ink.opacity(0.55))
                 }
                 Spacer()
-                if let note {
-                    Text(TimeLabel.card(note.updatedAt))
-                        .font(.ui(T.captionSize))
-                        .foregroundStyle(paper.ink.opacity(0.38))
+                Text(TimeLabel.card(note.updatedAt))
+                    .font(.ui(T.captionSize))
+                    .foregroundStyle(paper.ink.opacity(0.38))
+                Button { copyCurrent(note) } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.icon(8.5, .bold))
+                        .foregroundStyle(paper.ink.opacity(0.45))
+                        .frame(width: 19, height: 19)
+                        .background(Circle().fill(paper.ink.opacity(0.08)))
                 }
-                if let note {
-                    Button { copyCurrent(note) } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.icon(8.5, .bold))
-                            .foregroundStyle(paper.ink.opacity(0.45))
-                            .frame(width: 19, height: 19)
-                            .background(Circle().fill(paper.ink.opacity(0.08)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("复制便签（文字 + 图片）")
-                }
+                .buttonStyle(.plain)
+                .help("复制便签（文字 + 图片）")
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.icon(8.5, .bold))

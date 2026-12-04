@@ -23,6 +23,12 @@ enum SelfTests {
             try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             Paths.overrideRoot = root
             func cleanup() {
+                // 先放空 0.5s：防抖保存（350ms）可能还挂着——必须在 overrideRoot
+                // 仍指着临时目录时让它落完盘，否则它会在 restore 之后写到真实存档。
+                // （Task 7：与 main.swift --desktoptest 的 I1 修复同形，纵深防御。
+                //  本块本是潜伏问题而非 live 漏洞——cleanup() 后紧跟 exit()，
+                //  进程在 350ms 防抖到期前就已结束，挂起的保存来不及执行。）
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 Paths.overrideRoot = nil
                 try? FileManager.default.removeItem(at: root)
             }
@@ -606,7 +612,7 @@ enum SelfTests {
         check("撤销：取消锁定后重新锁定，明文清空",
               relocked11 && rl.notes[0].isLocked && rl.notes[0].text.isEmpty)
 
-            // 屏幕边缘条：内容选取、安全排除、钉住顺序与撤销
+            // 屏幕边缘条：最近编辑顺序与安全排除
             let es = AppStore(inMemory: true)
             es.authenticator = TestAuthenticator(allow: true)
             let ew = Wall(name: "边缘", sortOrder: 0, isDefault: true)
@@ -617,33 +623,17 @@ enum SelfTests {
             e2.updatedAt = Date().addingTimeInterval(-200)
             e3.updatedAt = Date().addingTimeInterval(-100)
             es.loadDemo(notes: [e1, e2, e3], walls: [ew])
-            check("最近编辑模式按 updatedAt 倒序",
+            check("边缘条按 updatedAt 倒序",
                   es.edgeNotes.map(\.id) == [e3.id, e2.id, e1.id])
             es.edgeCount = 2
-            check("最近编辑模式受条数限制", es.edgeNotes.count == 2)
+            check("边缘条受条数限制", es.edgeNotes.count == 2)
             es.edgeCount = 8
 
-            var lockedID: UUID = e2.id
+            let lockedID = e2.id
             _ = es.lock(e2.id)
             check("锁定的便签不进边缘条", !es.edgeNotes.contains { $0.id == lockedID })
             es.delete(e3.id)
             check("回收站里的便签不进边缘条", es.edgeNotes.map(\.id) == [e1.id])
-
-            // 钉住模式：顺序由 edgePinnedIds 决定，不看编辑时间
-            es.edgeMode = .pinned
-            es.toggleEdgePin(e1.id)
-            check("钉住后出现在边缘", es.edgeNotes.map(\.id) == [e1.id])
-            check("钉住这一步可撤销", es.undoLabel == "钉到屏幕边缘")
-            es.undo()
-            check("撤销钉住后边缘为空", es.edgeNotes.isEmpty)
-            check("撤销后仍在钉住集合外", !es.isEdgePinned(e1.id))
-            es.redo()
-            check("重做钉住", es.edgeNotes.map(\.id) == [e1.id])
-            // 锁定的便签即使被钉住也不显示（id 保留，解锁后自动回来）
-            es.toggleEdgePin(lockedID)
-            check("钉住但锁定的便签仍不显示", es.edgeNotes.map(\.id) == [e1.id])
-            check("钉住集合保留了锁定便签", es.isEdgePinned(lockedID))
-            es.edgeMode = .recent
 
             // 几何：贴边侧必须与屏幕边缘齐平，overshoot 在屏幕外
             let vf = CGRect(x: 0, y: 25, width: 1440, height: 830)
@@ -724,9 +714,7 @@ enum SelfTests {
             arch.captureFrame = [10, 20, 566, 236]
             arch.edgeEnabled = false
             arch.edgeSide = .left
-            arch.edgeMode = .pinned
             arch.edgeCount = 5
-            arch.edgePinnedIds = [e1.id]
             if let data = try? JSONEncoder.archive.encode(arch),
                let back = try? JSONDecoder.archive.decode(Archive.self, from: data) {
                 check("筛选条件写进存档", Set(back.paperFilter ?? []) == [.yellow, .blue])
@@ -735,17 +723,39 @@ enum SelfTests {
                 check("解锁有效期写进存档", back.unlockPolicy == .minutes5)
                 check("捕获面板位置写进存档", back.captureFrame?.count == 4)
                 check("边缘设置写进存档",
-                      back.edgeEnabled == false && back.edgeSide == .left
-                      && back.edgeMode == .pinned && back.edgeCount == 5)
-                check("边缘钉住顺序写进存档", back.edgePinnedIds == [e1.id])
+                      back.edgeEnabled == false && back.edgeSide == .left && back.edgeCount == 5)
             } else {
                 check("筛选条件写进存档", false)
+            }
+            let desktopPin = DesktopPin(noteID: e3.id, frame: [120, 120, 360, 280])
+            arch.notes = [e1, e3]
+            arch.desktopPins = [desktopPin]
+            if let data = try? JSONEncoder.archive.encode(arch),
+               var legacyEdge = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                legacyEdge["edgeMode"] = "pinned"
+                legacyEdge["edgePinnedIds"] = [e1.id.uuidString]
+                if let oldData = try? JSONSerialization.data(withJSONObject: legacyEdge),
+                   let upgraded = try? JSONDecoder.archive.decode(Archive.self, from: oldData),
+                   let newData = try? JSONEncoder.archive.encode(upgraded),
+                   let newArchive = (try? JSONSerialization.jsonObject(with: newData)) as? [String: Any] {
+                    check("旧的手动钉边缘设置被忽略，便签和桌面钉住仍能读出",
+                          newArchive["edgeMode"] == nil && newArchive["edgePinnedIds"] == nil
+                          && upgraded.notes.map(\.id) == [e1.id, e3.id]
+                          && upgraded.notes.map(\.text) == [e1.text, e3.text]
+                          && upgraded.desktopPins?.first?.noteID == desktopPin.noteID
+                          && upgraded.desktopPins?.first?.frame == desktopPin.frame
+                          && upgraded.edgeEnabled == false && upgraded.edgeSide == .left && upgraded.edgeCount == 5)
+                } else {
+                    check("旧的手动钉边缘存档可读写", false)
+                }
+            } else {
+                check("生成旧的手动钉边缘存档", false)
             }
             if let old = try? JSONDecoder.archive.decode(Archive.self, from: legacyJSON) {
                 check("老存档缺新字段也能解码",
                       old.paperFilter == nil && old.timeFilter == nil && old.statusFilter == nil)
                 check("老存档默认开启边缘条且停右侧",
-                      old.edgeEnabled == nil && old.edgeSide == nil && old.edgePinnedIds == nil)
+                      old.edgeEnabled == nil && old.edgeSide == nil)
             } else {
                 check("老存档缺新字段也能解码", false)
             }
