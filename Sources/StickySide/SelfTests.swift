@@ -19,7 +19,7 @@ enum SelfTests {
 
             // 所有落盘都改到临时目录：密钥、存档、图片
             let root = FileManager.default.temporaryDirectory
-                .appendingPathComponent("notewall-locktest-\(UUID().uuidString)", isDirectory: true)
+                .appendingPathComponent("stickyside-locktest-\(UUID().uuidString)", isDirectory: true)
             try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             Paths.overrideRoot = root
             func cleanup() {

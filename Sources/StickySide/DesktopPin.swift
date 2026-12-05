@@ -513,15 +513,27 @@ struct DesktopDragHandleView: NSViewRepresentable {
     final class DesktopDragHandleNSView: NSView {
         var onDragStart: (() -> Void)?
         var onDragEnd: ((NSWindow, Bool) -> Void)?
+        private var dragStart: (pointer: NSPoint, frame: NSRect)?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
-            let start = window.frame
+            dragStart = (window.convertPoint(toScreen: event.locationInWindow), window.frame)
             onDragStart?()
-            window.performDrag(with: event)
-            onDragEnd?(window, window.frame != start)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let dragStart else { return }
+            let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(NSPoint(x: dragStart.frame.minX + pointer.x - dragStart.pointer.x,
+                                        y: dragStart.frame.minY + pointer.y - dragStart.pointer.y))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let window, let dragStart else { return }
+            self.dragStart = nil
+            onDragEnd?(window, window.frame != dragStart.frame)
         }
     }
 }

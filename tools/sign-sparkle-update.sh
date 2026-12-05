@@ -56,7 +56,7 @@ cat > "$appcast" <<XML
     <language>zh-CN</language>
     <item>
       <title>随手贴 $version</title>
-      <sparkle:releaseNotesLink>https://github.com/DeepCarry/dc-stickyside/releases/tag/v$version</sparkle:releaseNotesLink>
+      <description>随手贴 $version 更新已准备就绪。</description>
       <pubDate>$pubdate</pubDate>
       <enclosure url="https://github.com/DeepCarry/dc-stickyside/releases/download/v$version/StickySide-$version.dmg" sparkle:version="$build" sparkle:shortVersionString="$version" sparkle:edSignature="$signature" length="$length" type="application/octet-stream" />
     </item>

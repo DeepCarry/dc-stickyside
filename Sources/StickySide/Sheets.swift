@@ -473,7 +473,7 @@ struct NoteDetailSheet: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             Divider().overlay(draft.paper.ink.opacity(0.10))
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text("添加于 \(TimeLabel.card(draft.createdAt))")
                     .font(.ui(T.captionSize))
                     .foregroundStyle(draft.paper.ink.opacity(0.42))
@@ -482,7 +482,11 @@ struct NoteDetailSheet: View {
                         .font(.ui(T.captionSize))
                         .foregroundStyle(draft.paper.ink.opacity(0.32))
                 }
-                Spacer()
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.top, 6)
+
+            HStack(spacing: 8) {
                 // 0.3.23：锁状态常驻可见、一点就切换（C12）。图标表状态（lock.open = 现在是解开的），
                 // 文字表下一步动作；完整句子放 .help。
                 //   - 本次查看中（关闭后会重新上锁）：「取消锁定」，点按即永久解锁，详情不关闭；
@@ -498,6 +502,7 @@ struct NoteDetailSheet: View {
                         .foregroundStyle(draft.paper.ink.opacity(0.5))
                     }
                     .buttonStyle(.plain).handCursor()
+                    .fixedSize()
                     .accessibilityLabel("取消锁定这张便签")
                     .help("取消锁定：以后不再自动上锁")
                     .padding(.trailing, 2)
@@ -512,6 +517,7 @@ struct NoteDetailSheet: View {
                         .foregroundStyle(draft.paper.ink.opacity(0.5))
                     }
                     .buttonStyle(.plain).handCursor()
+                    .fixedSize()
                     .accessibilityLabel("锁定这张便签")
                     .help("点按锁定这张便签（⌘⇧L，解锁要验证身份）")
                     .padding(.trailing, 2)
@@ -526,10 +532,12 @@ struct NoteDetailSheet: View {
                     .foregroundStyle(draft.paper.ink.opacity(0.5))
                 }
                 .buttonStyle(.plain).handCursor()
+                .fixedSize()
                 .accessibilityLabel(store.isDesktopPinned(draft.id) ? "从桌面取下" : "钉到桌面")
                 .help(desktopPinHelp)
                 .disabled(desktopPinDisabled)
                 .padding(.trailing, 2)
+                Spacer(minLength: 0)
                 paperTrack
                 Button { save() } label: { Text("保存") }
                     .buttonStyle(PillButtonStyle(bg: draft.paper.ink.opacity(0.86),
@@ -537,7 +545,6 @@ struct NoteDetailSheet: View {
                                                  height: 28, hPad: 14)).handCursor()
                     .desktopPinTestTarget("保存")
             }
-            .padding(.top, 10)
         }
         .padding(.top, 14)
     }
@@ -618,38 +625,14 @@ struct TrashSheet: View {
                 Text("回收站是空的。删掉的便签会在这里保留 30 天。")
                     .font(.ui(T.auxSize)).foregroundStyle(T.textDim)
                     .padding(.vertical, 40)
+            } else if RenderFlags.snapshot {
+                trashRows
             } else {
-                ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(store.trashedNotes) { note in
-                            HStack(spacing: 10) {
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(note.paper.paper)
-                                    .frame(width: 22, height: 22)
-                                if note.isLocked {
-                                    // 锁定便签在回收站里也不露出内容（PRD §2.8）
-                                    Label("已锁定的便签", systemImage: "lock.fill")
-                                        .font(.ui(T.auxSize)).foregroundStyle(T.textDim)
-                                } else {
-                                    Text(note.text.replacingOccurrences(of: "\n", with: " ").prefix(40))
-                                        .font(.ui(T.auxSize)).foregroundStyle(T.text)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Button("恢复") { store.restore(note.id) }
-                                    .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
-                                Button("彻底删除") { confirm = .delete(note.id) }
-                                    .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
-                            }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(T.panelCard))
-                        }
-                    }
-                }
+                ScrollView { trashRows }
             }
         }
         .padding(22)
-        .frame(width: 520, height: 420)
+        .frame(width: 520, height: 420, alignment: .topLeading)
         .background(T.panel)
         .alert(confirm == .empty ? "清空回收站？" : "彻底删除这张便签？", isPresented: Binding(
             get: { confirm != nil },
@@ -669,6 +652,35 @@ struct TrashSheet: View {
             }
         }
     }
+
+    private var trashRows: some View {
+        VStack(spacing: 8) {
+            ForEach(store.trashedNotes) { note in
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(note.paper.paper)
+                        .frame(width: 22, height: 22)
+                    if note.isLocked {
+                        // 锁定便签在回收站里也不露出内容（PRD §2.8）
+                        Label("已锁定的便签", systemImage: "lock.fill")
+                            .font(.ui(T.auxSize)).foregroundStyle(T.textDim)
+                    } else {
+                        Text(note.text.replacingOccurrences(of: "\n", with: " ").prefix(40))
+                            .font(.ui(T.auxSize)).foregroundStyle(T.text)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button("恢复") { store.restore(note.id) }
+                        .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
+                    Button("彻底删除") { confirm = .delete(note.id) }
+                        .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(T.panelCard))
+            }
+        }
+    }
+
 }
 
 // MARK: - 设置
@@ -679,6 +691,25 @@ final class SettingsBox: ObservableObject {
 
 /// 设置里可深链定位的分组。目前只有「屏幕边缘」需要从桌面便签 CTA 跳过去。
 enum SettingsSection: String, Hashable { case edge }
+
+/// 设置 sheet 自己配置滚动条，避免常驻滚动条占用右侧正文宽度。
+private struct SettingsScrollerOverlay: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Anchor() }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let scrollView = self?.enclosingScrollView else { return }
+                scrollView.scrollerStyle = .overlay
+                scrollView.autohidesScrollers = true
+            }
+        }
+    }
+}
 
 struct SettingsSheet: View {
     @EnvironmentObject private var store: AppStore
@@ -716,12 +747,10 @@ struct SettingsSheet: View {
                 if RenderFlags.snapshot {
                     settingsBody
                 } else {
-                    // 只把滚动条改成 overlay：静止时不占位，滚动/输入时浮出来。
-                    // 直接关掉指示器会让「下面还有内容」完全没提示。
-                    // 0.3.5：指示器重新打开——6 组内容在 640pt 固定高度里会溢出，
-                    // 没有指示器用户不知道下面还有内容（P2-7）。
                     ScrollViewReader { proxy in
-                        ScrollView(.vertical, showsIndicators: true) { settingsBody }
+                        ScrollView(.vertical, showsIndicators: true) {
+                            settingsBody.background(SettingsScrollerOverlay())
+                        }
                             .onAppear {
                                 if let section = ui?.settingsSection {
                                     proxy.scrollTo(section, anchor: .top)
@@ -834,11 +863,13 @@ struct SettingsSheet: View {
                                     set: { UpdateController.shared.automaticallyChecksForUpdates = $0 }
                                 ))
                                 .toggleStyle(.switch).labelsHidden().handCursor()
+                                .disabled(!UpdateController.isAvailable)
                             }
                         }
                         row("立即检查更新", subtitle: "现在就向更新服务器查询一次", showDivider: false) {
                             Button("立即检查更新…") { UpdateController.shared.checkForUpdates() }
                                 .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
+                                .disabled(!RenderFlags.snapshot && !UpdateController.isAvailable)
                         }
                         hint("检查时仅向更新服务器请求版本信息，不上传任何数据。")
                     }
@@ -987,11 +1018,10 @@ struct SettingsSheet: View {
                         }
                     }
                 }
-        // 先限宽、再撑满居中：只写 maxWidth: .infinity 会让每张卡片各按内容长度缩，
-        // 视觉上就是「左边齐、右边参差」，正是这一版要修的问题。
-        .frame(maxWidth: Self.contentWidth, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.horizontal, Self.gutter)
+        // 正文和标题栏共用窗口宽度，避免 SwiftUI 在滚动条切换前按较窄的宽度排版。
+        .frame(width: Self.contentWidth, alignment: .leading)
+        .padding(.leading, Self.gutter)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 22)
     }
 

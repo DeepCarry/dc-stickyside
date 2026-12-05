@@ -3,9 +3,9 @@
 set -e
 cd "$(dirname "$0")"
 CONFIG="${1:-release}"
-# 打包后的 NoteWall 位于 Contents/MacOS，Sparkle 位于 Contents/Frameworks。
+# 打包后的 StickySide 位于 Contents/MacOS，Sparkle 位于 Contents/Frameworks。
 swift build -c "$CONFIG" --disable-sandbox -Xlinker -rpath -Xlinker @executable_path/../Frameworks
-BIN=".build/$CONFIG/NoteWall"
+BIN=".build/$CONFIG/StickySide"
 APP="StickySide.app"
 
 # 图标缺失时先生成（矢量渲染，改动 tools/icongen.swift 后删掉 Resources/AppIcon.icns 即可重出）
@@ -13,7 +13,7 @@ APP="StickySide.app"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/NoteWall"
+cp "$BIN" "$APP/Contents/MacOS/StickySide"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # 菜单栏模板图标（设计稿位图 1x/2x）：文件在才拷，缺失时 App 内自动回退代码绘制
 for icon in Resources/StickySideMenuBar.png Resources/StickySideMenuBar@2x.png; do
@@ -30,14 +30,16 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleExecutable</key><string>NoteWall</string>
+  <key>CFBundleExecutable</key><string>StickySide</string>
   <key>CFBundleIdentifier</key><string>com.local.notewall</string>
   <key>CFBundleName</key><string>随手贴</string>
   <key>CFBundleDisplayName</key><string>随手贴</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleLocalizations</key><array><string>zh_CN</string><string>zh_TW</string><string>en</string></array>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.3.24</string>
-  <key>CFBundleVersion</key><string>54</string>
+  <key>CFBundleShortVersionString</key><string>0.3.25</string>
+  <key>CFBundleVersion</key><string>55</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -72,7 +74,7 @@ for nested in "$APP/Contents/Frameworks/Sparkle.framework"/Versions/*/XPCService
   codesign --force --sign - "$nested"
 done
 codesign --force --sign - "$APP/Contents/Frameworks/Sparkle.framework"
-codesign --force --sign - "$APP/Contents/MacOS/NoteWall"
+codesign --force --sign - "$APP/Contents/MacOS/StickySide"
 codesign --force --sign - "$APP"
 # D1 校验：framework 与 App 的签名均须通过；--deep 递归验内嵌签名，坏了构建直接失败。
 codesign -v "$APP/Contents/Frameworks/Sparkle.framework"

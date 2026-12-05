@@ -2,14 +2,14 @@ import SwiftUI
 import AppKit
 
 /// 离屏渲染：把真实 SwiftUI 视图渲成 PNG，用于在没有屏幕录制权限的环境里检查版式。
-/// 用法：NoteWall --snapshot wall /tmp/wall.png 1440x920
+/// 用法：StickySide --snapshot wall /tmp/wall.png 1440x920
 enum Snapshot {
     @MainActor
     static func runIfRequested() -> Bool {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--snapshot") else { return false }
         let scene = i + 1 < args.count ? args[i + 1] : "wall"
-        let out = i + 2 < args.count ? args[i + 2] : "/tmp/notewall-\(scene).png"
+        let out = i + 2 < args.count ? args[i + 2] : "/tmp/stickyside-\(scene).png"
         var size = CGSize(width: 1440, height: 920)
         if i + 3 < args.count {
             let parts = args[i + 3].split(separator: "x").compactMap { Double($0) }
@@ -20,18 +20,24 @@ enum Snapshot {
         if let k = args.firstIndex(of: "--appearance"), k + 1 < args.count {
             scheme = args[k + 1] == "light" ? .light : .dark
         }
-        MainActor.assumeIsolated { render(scene: scene, to: out, size: size, scheme: scheme) }
+        let fontScale = args.firstIndex(of: "--font-scale").flatMap { index in
+            args.dropFirst(index + 1).first.flatMap(Double.init)
+        } ?? 1
+        MainActor.assumeIsolated {
+            render(scene: scene, to: out, size: size, scheme: scheme, fontScale: CGFloat(fontScale))
+        }
         return true
     }
 
     @MainActor
-    private static func render(scene: String, to path: String, size: CGSize, scheme: ColorScheme) {
+    private static func render(scene: String, to path: String, size: CGSize, scheme: ColorScheme, fontScale: CGFloat) {
         // 需要一个 NSApplication 实例，否则字体与颜色解析不完整
         _ = NSApplication.shared
         RenderFlags.snapshot = true
         NSApp.setActivationPolicy(.prohibited)
 
         let store = AppStore.demo()
+        store.fontScale = min(max(fontScale, 0.85), 1.30)
         store.searchText = ""
         // 设置页要展示选中态；顺便让 demo 数据的外观跟截图一致
         store.appearance = scheme == .light ? .light : .dark
@@ -96,7 +102,12 @@ enum Snapshot {
             )
         case "settings":
             view = AnyView(SettingsSheet(onClose: {}).environmentObject(store))
-        case "trash":
+        case "trash", "trashfull":
+            if scene == "trashfull" {
+                for note in store.notes.prefix(3) {
+                    store.delete(note.id)
+                }
+            }
             view = AnyView(TrashSheet(onClose: {}).environmentObject(store))
         case "empty":
             let s = AppStore(inMemory: true)

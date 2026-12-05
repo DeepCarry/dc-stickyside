@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 
 let args = CommandLine.arguments
 
-// 测试模式支持把输出写进文件：用 `open -n -a 便签墙.app --args --clickfliptest --out /tmp/x`
+// 测试模式支持把输出写进文件：用 `open -n -a StickySide.app --args --clickfliptest --out /tmp/x`
 // 启动时，进程是被 LaunchServices 拉起来的（能正常拿到前台身份，和用户真实使用一致），
 // 但拿不到终端 stdout。
 if let i = args.firstIndex(of: "--out"), i + 1 < args.count {
@@ -1001,7 +1001,7 @@ if args.contains("--desktoptest") {
               demo.desktopPins.first?.frame == [120, 120, 360, 280])
 
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("notewall-desktoptest-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("stickyside-desktoptest-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         Paths.overrideRoot = root
         func cleanup() {
@@ -1087,7 +1087,14 @@ if args.contains("--desktoptest") {
             exit(1)
         }
         DesktopPinController.shared.attach(store: demo)
-        demo.pinToDesktop(pinNote.id)
+        var savedFrame = AppStore.desktopPinDefaultFrame
+        let pinScreen = NSScreen.main ?? NSScreen.screens.first
+        if let visibleFrame = pinScreen?.visibleFrame {
+            savedFrame.origin = CGPoint(x: visibleFrame.minX + 40, y: visibleFrame.minY + 40)
+            savedFrame.size.width = min(savedFrame.width, visibleFrame.width - 40)
+            savedFrame.size.height = min(savedFrame.height, visibleFrame.height - 40)
+        }
+        demo.pinToDesktop(pinNote.id, frame: savedFrame, displayID: pinScreen?.displayID)
         // 命令行二进制没有正常的 App 激活流程：不显式 activate，窗口会待在
         // 别人后面（settingstest / spike 同款），钉住面板可能不上屏。
         NSApp.activate(ignoringOtherApps: true)
@@ -1106,7 +1113,7 @@ if args.contains("--desktoptest") {
             check("(a) 钉住窗口可见", w.isVisible)
             check("(a) 钉住窗口在桌面便签层", w.level == desktopLevel)
             check("(a) 钉住窗口 frame 等于保存的 frame",
-                  w.frame == AppStore.desktopPinDefaultFrame)
+                  w.frame == savedFrame)
         } else {
             check("(a) 钉住窗口可见", false)
             check("(a) 钉住窗口在桌面便签层", false)
@@ -1580,7 +1587,7 @@ if args.contains("--desktoptest") {
               kept.count == 1 && kept[0].noteID == listA.id && kept[0].frame == [120, 120, 360, 280])
         // 去重的落盘级：同一张便签的两条 pin 写进存档，重读后只剩一条（第一条）。
         let root2 = FileManager.default.temporaryDirectory
-            .appendingPathComponent("notewall-desktoptest-dedupe-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("stickyside-desktoptest-dedupe-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root2, withIntermediateDirectories: true)
         Paths.overrideRoot = root2
         let dstore = AppStore()
@@ -1656,7 +1663,7 @@ if args.contains("--desktoptest") {
         // Task 5 (c) 只验了 Archive 编码/解码能带这个字段；字段进了 Archive
         // 不等于 saveNow 真写盘、load() 真读回（saveNow 里漏写一行就断在这里）。
         let root3 = FileManager.default.temporaryDirectory
-            .appendingPathComponent("notewall-desktoptest-tipflag-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("stickyside-desktoptest-tipflag-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root3, withIntermediateDirectories: true)
         Paths.overrideRoot = root3
         let tstore = AppStore()
@@ -2169,7 +2176,7 @@ if args.contains("--copytest") {
             print(ok ? "✓ \(name)" : "✗ \(name)\(detail.isEmpty ? "" : "  ← \(detail)")")
             if !ok { failures += 1 }
         }
-        let pb = NSPasteboard(name: NSPasteboard.Name("notewall-copytest"))
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickyside-copytest"))
 
         // 纯文字便签
         var n1 = Note(wallID: UUID())
@@ -2295,31 +2302,7 @@ if args.contains("--hovertest") {
 
             var hands: [HandCursorView] = []
             collect(win.contentView, into: &hands)
-            check("主界面可点击区域 ≥ 15（实际 \(hands.count)）", hands.count >= 15)
-            check("垫片不吞鼠标事件",
-                  !hands.isEmpty && hands.allSatisfy {
-                      $0.hitTest(NSPoint(x: $0.bounds.midX, y: $0.bounds.midY)) == nil
-                  })
-
-            struct Region { let name: String; let rect: NSRect }
-            var regions: [Region] = []
-            for (i, h) in hands.enumerated() {
-                let r = HandCursorRegistry.windowRect(of: h)
-                guard r.width > 8, r.height > 8 else { continue }
-                let sr = win.convertToScreen(r)
-                regions.append(Region(name: "区域#\(i) \(Int(sr.width))×\(Int(sr.height))", rect: sr))
-            }
-            check("有合理尺寸的可点击区域 ≥ 10（实际 \(regions.count)）", regions.count >= 10)
-            for (i, r) in regions.prefix(5).enumerated() {
-                print("  诊断 区域#\(i) =\(r.name) \(r.rect)")
-            }
-
-            let picks = regions
-                .sorted { $0.rect.width * $0.rect.height > $1.rect.width * $1.rect.height }
-                .prefix(5)
-            for r in picks {
-                steps.append(("悬停 \(r.name)", NSPoint(x: r.rect.midX, y: r.rect.midY), true))
-            }
+            check("主窗口不安装自订手型区域", hands.isEmpty)
 
             if let tv = findView(NSTextView.self, in: win.contentView) {
                 let sr = win.convertToScreen(tv.convert(tv.bounds, to: nil))
@@ -2328,24 +2311,10 @@ if args.contains("--hovertest") {
                 check("找到主界面输入框", false)
             }
 
-            // 找一个不在任何可点击区域内的空白点
-            let windowRect = win.convertToScreen(win.contentView!.bounds)
-            var blank: NSPoint?
-            var y = windowRect.minY + 6
-            while y < windowRect.maxY, blank == nil {
-                var x = windowRect.minX + 6
-                while x < windowRect.maxX {
-                    let p = NSPoint(x: x, y: y)
-                    if !regions.contains(where: { $0.rect.contains(p) }) { blank = p; break }
-                    x += 12
-                }
-                y += 6
-            }
-            if let blank {
-                steps.append(("悬停窗口空白处", blank, false))
-            } else {
-                check("找到窗口空白处", false)
-            }
+            let contentFrame = win.contentLayoutRect
+            let blank = win.convertPoint(toScreen: NSPoint(x: contentFrame.minX + 6,
+                                                           y: contentFrame.minY + 6))
+            steps.append(("悬停窗口边缘", blank, false))
 
             runNext()
         }
@@ -2622,7 +2591,7 @@ if args.contains("--imagetest") {
         }
 
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("notewall-imagetest-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("stickyside-imagetest-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         Paths.overrideRoot = root
         func cleanup() {
@@ -2640,7 +2609,7 @@ if args.contains("--imagetest") {
         img.unlockFocus()
 
         // ① 剪贴板识别
-        let pb = NSPasteboard(name: NSPasteboard.Name("notewall-imagetest"))
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickyside-imagetest"))
         pb.clearContents()
         _ = pb.writeObjects([img])
         check("剪贴板里放图 → 能识别", ImageStore.pasteboardHasImage(pb))
@@ -2816,6 +2785,28 @@ if args.contains("--settingsfrommenu") {
         let wallBytes = shot(win.windowNumber, "/tmp/sfm-wall.png")
         check("墙窗口截图非空（\(wallBytes / 1024) KB）", wallBytes > 10_000)
         if let sheet = win.attachedSheet {
+            func settingsScrollView(in view: NSView) -> NSScrollView? {
+                if let scrollView = view as? NSScrollView, scrollView.hasVerticalScroller {
+                    return scrollView
+                }
+                return view.subviews.lazy.compactMap { settingsScrollView(in: $0) }.first
+            }
+            if let contentView = sheet.contentView, let scrollView = settingsScrollView(in: contentView) {
+                let viewport = contentView.convert(scrollView.contentView.bounds, from: scrollView.contentView)
+                let leading = viewport.minX - contentView.bounds.minX
+                let trailing = contentView.bounds.maxX - viewport.maxX
+                check("设置滚动区域占满窗口宽度（左 \(leading) pt，右 \(trailing) pt）",
+                      abs(leading) < 0.5 && abs(trailing) < 0.5)
+                let clip = scrollView.contentView
+                let start = clip.bounds.origin
+                clip.scroll(to: NSPoint(x: start.x, y: start.y + 100))
+                check("设置正文可以向下滚动", clip.bounds.origin.y > start.y)
+                clip.scroll(to: start)
+                scrollView.reflectScrolledClipView(clip)
+                settle(0.2)
+            } else {
+                check("设置 sheet 有可见滚动指示器的滚动区域", false)
+            }
             let sheetBytes = shot(sheet.windowNumber, "/tmp/sfm-sheet.png")
             print("  诊断 设置 sheet 窗口 #\(sheet.windowNumber)，截图 \(sheetBytes / 1024) KB")
             check("设置 sheet 截图非空（\(sheetBytes / 1024) KB）", sheetBytes > 10_000)
@@ -2829,4 +2820,4 @@ if args.contains("--settingsfrommenu") {
     }
 }
 
-NoteWallApp.main()
+StickySideApp.main()

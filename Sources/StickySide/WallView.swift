@@ -145,17 +145,17 @@ struct WallView: View {
                 }
             }
             // 墙窗口已经开着时的快路：菜单栏点「设置…」直接把 sheet 弹出来
-            .onReceive(NotificationCenter.default.publisher(for: .noteWallOpenSettings)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .stickySideOpenSettings)) { _ in
                 guard AppContext.shared.pendingOpenSettings else { return }
                 AppContext.shared.pendingOpenSettings = false
                 ui.showSettings = true
             }
             // 墙窗口已经开着时的快路：刘海点「在便签墙中打开」直接弹该便签的详情
-            .onReceive(NotificationCenter.default.publisher(for: .noteWallOpenDetail)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .stickySideOpenDetail)) { _ in
                 openPendingDetail()
             }
             // 墙窗口已经开着时的快路：捕获面板 ⌘E 直接把草稿送进英雄纸
-            .onReceive(NotificationCenter.default.publisher(for: .noteWallOpenDraft)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .stickySideOpenDraft)) { _ in
                 consumePendingDraft()
             }
     }
@@ -588,26 +588,31 @@ struct WallContent: View {
                 .transition(.opacity)
             }
 
-            HStack(spacing: 12) {
-                paperTrack
-                tagChips
-                Spacer(minLength: 12)
-                // 快捷键提示是纯文字，不做成按钮的样子（v7 的教训：像按钮又不能点）。
-                Text("⌥ Space 随时记 · 自动保存")
-                    .font(.ui(T.captionSize))
-                    .foregroundStyle(ui.paper.ink.opacity(0.34))
-                Text("⌘ ↩")
-                    .font(.ui(T.captionSize))
-                    .foregroundStyle(ui.paper.ink.opacity(0.34))
-                // 0.3.7：永不因派生状态禁用——ui.draft 在输入法组字期间是旧值，
-                // 挂 `.disabled(draftIsEmpty)` 会把有字的按钮锁死；空态由 commitDraft
-                // 自己裁决并弹 Toast，不再静默无事。
-                Button(action: commitDraft) {
-                    Text("记下来")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    paperTrack
+                    tagChips
+                    Spacer(minLength: 0)
+                    Text("⌥ Space 随时记 · 自动保存")
+                        .font(.ui(T.captionSize))
+                        .foregroundStyle(ui.paper.ink.opacity(0.34))
+                        .fixedSize()
+                    composerSaveControls
                 }
-                .buttonStyle(PillButtonStyle(bg: ui.paper.ink.opacity(0.85),
-                                             fg: ui.paper.paper,
-                                             height: 28, hPad: 14)).handCursor()
+                HStack(spacing: 12) {
+                    paperTrack
+                    tagChips
+                    Spacer(minLength: 0)
+                    composerSaveControls
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    tagChips
+                    HStack(spacing: 12) {
+                        paperTrack
+                        Spacer(minLength: 0)
+                        composerSaveControls
+                    }
+                }
             }
             .padding(.top, 12)
         }
@@ -716,8 +721,23 @@ struct WallContent: View {
         return "空便签"
     }
 
-    /// 记录类型。之前在输入区根本没有入口，`ui.tag` 永远是「灵感」，
-    /// 而「待办」这类标签不选就等于不存在——用户没法把一张便签记成待办。
+    private var composerSaveControls: some View {
+        HStack(spacing: 12) {
+            Text("⌘ ↩")
+                .font(.ui(T.captionSize))
+                .foregroundStyle(ui.paper.ink.opacity(0.34))
+            // 输入法组字期间 draft 仍是旧值，提交时由 commitDraft 读取编辑器并判断空态。
+            Button(action: commitDraft) {
+                Text("记下来")
+            }
+            .buttonStyle(PillButtonStyle(bg: ui.paper.ink.opacity(0.85),
+                                         fg: ui.paper.paper,
+                                         height: 28, hPad: 14)).handCursor()
+        }
+        .fixedSize()
+    }
+
+    /// 每种记录类型都可直接选择，待办会在保存时转成清单。
     private var tagChips: some View {
         HStack(spacing: 2) {
             ForEach(["灵感", "想法", "待办", "资料", "参考"], id: \.self) { t in
@@ -771,6 +791,38 @@ struct WallContent: View {
     /// 第二行：类型 chips + 筛选气泡 + 清除 | 排序 + 网格/列表切换。
     /// 颜色 / 时间 / 状态三个维度收进「筛选」气泡，不在工具栏上排一排占地方。
     private var filterRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                contentFilterChips
+                filterActions
+                Spacer(minLength: 6)
+                viewActions
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    contentFilterChips
+                    Spacer(minLength: 0)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        filterActions
+                        Spacer(minLength: 6)
+                        viewActions
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        filterActions
+                        HStack {
+                            Spacer(minLength: 0)
+                            viewActions
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, 14)
+    }
+
+    private var contentFilterChips: some View {
         HStack(spacing: 6) {
             ForEach(ContentFilter.allCases) { f in
                 Button { store.contentFilter = f } label: {
@@ -778,11 +830,19 @@ struct WallContent: View {
                 }
                 .buttonStyle(.plain).handCursor()
             }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
 
+    private var filterActions: some View {
+        HStack(spacing: 6) {
             if let tag = store.tagFilter {
                 Button { store.tagFilter = nil } label: {
                     HStack(spacing: 5) {
-                        Text("#\(tag)").font(.ui(T.auxSize))
+                        Text("#\(tag)")
+                            .font(.ui(T.auxSize))
+                            .lineLimit(1)
+                            .frame(maxWidth: 100)
                         Image(systemName: "xmark").font(.icon(8, .bold))
                     }
                     .foregroundStyle(T.accent)
@@ -808,14 +868,18 @@ struct WallContent: View {
                 .buttonStyle(.plain).handCursor()
                 .help("清除全部筛选")
             }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
 
-            Spacer(minLength: 6)
+    private var viewActions: some View {
+        HStack(spacing: 6) {
             pinnedListButton
             sortMenu
             viewToggle
             modeToggle
         }
-        .padding(.top, 14)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     /// 墙顶「已钉」入口（设计 §5 审评 1）：常驻在排序菜单旁边，有几张钉着就写几张；

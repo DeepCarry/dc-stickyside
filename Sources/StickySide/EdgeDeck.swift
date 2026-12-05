@@ -452,7 +452,7 @@ final class EdgeDeckController {
         guard case let .pull(id) = model.phase, let store else { return }
         guard let note = store.notes.first(where: { $0.id == id }),
               !note.isLocked, note.deletedAt == nil else {
-            NSLog("NoteWall: 边缘面板写回时发现便签已锁定/删除，放弃草稿")
+            NSLog("StickySide: 边缘面板写回时发现便签已锁定/删除，放弃草稿")
             collapse()
             return
         }

@@ -93,7 +93,7 @@ enum ImageStore {
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
             ) else {
-                NSLog("NoteWall: 图片编码建 CGContext 失败（\(tw)x\(th)）")
+                NSLog("StickySide: 图片编码建 CGContext 失败（\(tw)x\(th)）")
                 return nil
             }
             ctx.interpolationQuality = .high
@@ -101,7 +101,7 @@ enum ImageStore {
             ctx.fill(CGRect(x: 0, y: 0, width: tw, height: th))
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: tw, height: th))
             guard let made = ctx.makeImage() else {
-                NSLog("NoteWall: 图片编码 CGContext 出图失败")
+                NSLog("StickySide: 图片编码 CGContext 出图失败")
                 return nil
             }
             target = made
@@ -181,8 +181,8 @@ enum ImageStore {
                 if let img = url.flatMap({ NSImage(contentsOf: $0) }) {
                     finish(img)
                 } else {
-                    if let error { NSLog("NoteWall: 拖拽 fileURL 读图失败，fallback 到对象/数据分支：\(error.localizedDescription)") }
-                    else { NSLog("NoteWall: 拖拽 fileURL 读图失败，fallback 到对象/数据分支") }
+                    if let error { NSLog("StickySide: 拖拽 fileURL 读图失败，fallback 到对象/数据分支：\(error.localizedDescription)") }
+                    else { NSLog("StickySide: 拖拽 fileURL 读图失败，fallback 到对象/数据分支") }
                     tryObject()
                 }
             }
@@ -194,7 +194,7 @@ enum ImageStore {
                 if let img = obj as? NSImage {
                     finish(img)
                 } else {
-                    if let error { NSLog("NoteWall: 拖拽对象分支读图失败，fallback 到数据分支：\(error.localizedDescription)") }
+                    if let error { NSLog("StickySide: 拖拽对象分支读图失败，fallback 到数据分支：\(error.localizedDescription)") }
                     tryData()
                 }
             }
@@ -203,7 +203,7 @@ enum ImageStore {
         func tryData() {
             guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { finish(nil); return }
             provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
-                if let error { NSLog("NoteWall: 拖拽数据分支读图失败：\(error.localizedDescription)") }
+                if let error { NSLog("StickySide: 拖拽数据分支读图失败：\(error.localizedDescription)") }
                 finish(data.flatMap { NSImage(data: $0) })
             }
         }

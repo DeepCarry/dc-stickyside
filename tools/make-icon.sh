@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 SRC=tools/icongen.swift
-BIN=/tmp/notewall-icongen
+BIN=/tmp/stickyside-icongen
 ICONSET=/tmp/AppIcon.iconset
 OUT=Resources/AppIcon.icns
 

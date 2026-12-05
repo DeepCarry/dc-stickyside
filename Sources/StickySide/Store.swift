@@ -15,7 +15,7 @@ enum Paths {
     }
 
     /// 当前仓库根：自检 override > 启动时解析出的 currentRoot > 老路径。
-    /// currentRoot 在 NoteWallApp.init() 里、AppContext.shared.store 创建之前就定好
+    /// currentRoot 在 StickySideApp.init() 里、AppContext.shared.store 创建之前就定好
     /// （设计 §2.2 的不变量 1），之后只读；adoptRoot 不碰它（设计 §2.3）。
     static var support: URL {
         if let overrideRoot { return overrideRoot }
@@ -344,7 +344,7 @@ final class AppStore: ObservableObject {
                notes.contains(where: { $0.isLocked }) {
                 // 密文还在，钥匙换了。不静默丢数据：如实标出来，锁着的便签会显示「无法解锁」。
                 keyStale = true
-                NSLog("NoteWall: 存档密钥指纹 \(kid) 与当前 \(vault.keyID) 不一致")
+                NSLog("StickySide: 存档密钥指纹 \(kid) 与当前 \(vault.keyID) 不一致")
             }
             if walls.isEmpty { seedIfNeeded() }
         } catch {
@@ -354,7 +354,7 @@ final class AppStore: ObservableObject {
                 corruptBackups.insert(bak, at: 0)
             } else {
                 corruptRebuildWithoutBackup = true
-                NSLog("NoteWall: 存档损坏且备份失败")
+                NSLog("StickySide: 存档损坏且备份失败")
             }
             rebuildAfterCorruption()
         }
@@ -865,22 +865,22 @@ final class AppStore: ObservableObject {
     /// 解锁必须过 Touch ID：验证失败就保持密文，绝不「拒了也给你看」。
     func unlock(_ id: UUID, completion: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard let n = notes.first(where: { $0.id == id }) else {
-            NSLog("NoteWall: 解锁拒绝：便签不存在")
+            NSLog("StickySide: 解锁拒绝：便签不存在")
             completion(false)
             return
         }
         guard n.isLocked else {
-            NSLog("NoteWall: 解锁拒绝：便签未锁定")
+            NSLog("StickySide: 解锁拒绝：便签未锁定")
             completion(false)
             return
         }
         guard let payload = n.lockPayload else {
-            NSLog("NoteWall: 解锁拒绝：便签无密文")
+            NSLog("StickySide: 解锁拒绝：便签无密文")
             completion(false)
             return
         }
         guard authenticator.kind.available else {
-            NSLog("NoteWall: 解锁拒绝：验证方式不可用")
+            NSLog("StickySide: 解锁拒绝：验证方式不可用")
             completion(false)
             return
         }
@@ -888,22 +888,22 @@ final class AppStore: ObservableObject {
             guard let self else { completion(false); return }
             switch result {
             case .success:
-                NSLog("NoteWall: 解锁成功")
+                NSLog("StickySide: 解锁成功")
                 completion(self.performUnlock(id, payload: payload))
             case .failure(.cancelled):
                 // 用户点了取消：不弹提示，静默失败
-                NSLog("NoteWall: 解锁失败：用户取消")
+                NSLog("StickySide: 解锁失败：用户取消")
                 completion(false)
             case .failure(.lockedOut):
-                NSLog("NoteWall: 解锁失败：Touch ID 已锁定")
+                NSLog("StickySide: 解锁失败：Touch ID 已锁定")
                 ToastCenter.shared.show("Touch ID 已锁定，请改用 Mac 登录密码再试一次")
                 completion(false)
             case .failure(.notAvailable):
-                NSLog("NoteWall: 解锁失败：验证方式不可用")
+                NSLog("StickySide: 解锁失败：验证方式不可用")
                 ToastCenter.shared.show("这台 Mac 上无法验证身份（没有 Touch ID，也没设登录密码）")
                 completion(false)
             case .failure(.unknown):
-                NSLog("NoteWall: 解锁失败：原因未知")
+                NSLog("StickySide: 解锁失败：原因未知")
                 ToastCenter.shared.show("验证失败，请再试一次")
                 completion(false)
             }
@@ -919,7 +919,7 @@ final class AppStore: ObservableObject {
     /// 不碰 updatedAt：取消锁定不是「编辑」，不打乱「最近编辑」排序。
     func removeLock(_ id: UUID, completion: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard let n = notes.first(where: { $0.id == id }) else {
-            NSLog("NoteWall: 取消锁定拒绝：便签不存在")
+            NSLog("StickySide: 取消锁定拒绝：便签不存在")
             completion(false)
             return
         }
@@ -934,17 +934,17 @@ final class AppStore: ObservableObject {
             return
         }
         guard n.isLocked else {
-            NSLog("NoteWall: 取消锁定拒绝：便签未锁定")
+            NSLog("StickySide: 取消锁定拒绝：便签未锁定")
             completion(false)
             return
         }
         guard let payload = n.lockPayload else {
-            NSLog("NoteWall: 取消锁定拒绝：便签无密文")
+            NSLog("StickySide: 取消锁定拒绝：便签无密文")
             completion(false)
             return
         }
         guard authenticator.kind.available else {
-            NSLog("NoteWall: 取消锁定拒绝：验证方式不可用")
+            NSLog("StickySide: 取消锁定拒绝：验证方式不可用")
             completion(false)
             return
         }
@@ -952,22 +952,22 @@ final class AppStore: ObservableObject {
             guard let self else { completion(false); return }
             switch result {
             case .success:
-                NSLog("NoteWall: 取消锁定成功")
+                NSLog("StickySide: 取消锁定成功")
                 completion(self.performUnlock(id, payload: payload, permanent: true))
             case .failure(.cancelled):
                 // 用户点了取消：不弹提示，静默失败
-                NSLog("NoteWall: 取消锁定失败：用户取消")
+                NSLog("StickySide: 取消锁定失败：用户取消")
                 completion(false)
             case .failure(.lockedOut):
-                NSLog("NoteWall: 取消锁定失败：Touch ID 已锁定")
+                NSLog("StickySide: 取消锁定失败：Touch ID 已锁定")
                 ToastCenter.shared.show("Touch ID 已锁定，请改用 Mac 登录密码再试一次")
                 completion(false)
             case .failure(.notAvailable):
-                NSLog("NoteWall: 取消锁定失败：验证方式不可用")
+                NSLog("StickySide: 取消锁定失败：验证方式不可用")
                 ToastCenter.shared.show("这台 Mac 上无法验证身份（没有 Touch ID，也没设登录密码）")
                 completion(false)
             case .failure(.unknown):
-                NSLog("NoteWall: 取消锁定失败：原因未知")
+                NSLog("StickySide: 取消锁定失败：原因未知")
                 ToastCenter.shared.show("验证失败，请再试一次")
                 completion(false)
             }
@@ -1079,7 +1079,7 @@ final class AppStore: ObservableObject {
             if save { saveNow() }
             return true
         } catch {
-            NSLog("NoteWall: 锁定失败 \(error)")
+            NSLog("StickySide: 锁定失败 \(error)")
             return false
         }
     }
@@ -1110,7 +1110,7 @@ final class AppStore: ObservableObject {
             saveNow()
             return true
         } catch {
-            NSLog("NoteWall: 解锁失败 \(error)")
+            NSLog("StickySide: 解锁失败 \(error)")
             return false
         }
     }
@@ -1126,7 +1126,7 @@ final class AppStore: ObservableObject {
         var changed = 0
         for i in legacy where sealNote(at: i, force: true, save: false) { changed += 1 }
         if changed > 0 {
-            NSLog("NoteWall: 迁移 \(changed) 张旧版「假锁」便签为密文")
+            NSLog("StickySide: 迁移 \(changed) 张旧版「假锁」便签为密文")
             saveNow()
         }
     }

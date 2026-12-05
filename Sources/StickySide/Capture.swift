@@ -255,7 +255,7 @@ final class CaptureController {
         AppContext.shared.pendingDraftText = model.text
         AppContext.shared.pendingDraftTag = model.tag
         AppContext.shared.pendingDraftPaper = model.paper
-        NotificationCenter.default.post(name: .noteWallOpenDraft, object: nil)
+        NotificationCenter.default.post(name: .stickySideOpenDraft, object: nil)
         hide()
         AppDelegate.bringWallToFront()
     }

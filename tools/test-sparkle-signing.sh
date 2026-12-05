@@ -31,7 +31,10 @@ import sys
 import xml.etree.ElementTree as ET
 
 appcast, dmg = sys.argv[1:]
-enclosure = ET.parse(appcast).find("./channel/item/enclosure")
+item = ET.parse(appcast).find("./channel/item")
+assert item.findtext("description") == "随手贴 1.2.3 更新已准备就绪。"
+assert item.find("{*}releaseNotesLink") is None
+enclosure = item.find("enclosure")
 namespace = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 assert enclosure.get("url").endswith("/v1.2.3/StickySide-1.2.3.dmg")
 assert enclosure.get(namespace + "version") == "42"

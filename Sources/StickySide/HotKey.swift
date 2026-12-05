@@ -317,7 +317,7 @@ final class HotKeyCenter {
             return true
         }
         // 冲突时不要静默失败：这是用户唯一能感知"快捷键没反应"的地方
-        NSLog("NoteWall: 快捷键注册失败 id=\(id) status=\(status)")
+        NSLog("StickySide: 快捷键注册失败 id=\(id) status=\(status)")
         return false
     }
 

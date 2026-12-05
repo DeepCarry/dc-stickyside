@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 随手贴界面快照批量渲染：把主要界面 × 浅/深两套外观渲成 PNG，供设计评审。
 # 用法：bash tools/snapshots.sh [输出目录]   （默认 shots/ci）
-# 前置：先在仓库根目录跑过 swift build（debug），得到 .build/debug/NoteWall。
+# 前置：先在仓库根目录跑过 swift build（debug），得到 .build/debug/StickySide。
 # 单个场景失败不中断，全部跑完汇总；一张都没渲出来才返回非零。
 # 渲染输出不吞：出错时把程序原话留在日志里，方便定位。
 set -u
-BIN=.build/debug/NoteWall
+BIN=.build/debug/StickySide
 OUT=${1:-shots/ci}
 mkdir -p "$OUT"
 echo "== 环境诊断 =="
@@ -52,6 +52,7 @@ run edgefan   500x760
 run edgepull  500x760
 run settings  900x700
 run trash     900x700
+run trashfull 900x700
 echo "快照完成：成功 ${ok}，失败 ${fail}，输出目录 ${OUT}"
 if [ "$ok" -eq 0 ]; then
   exit 1

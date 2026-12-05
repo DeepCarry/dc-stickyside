@@ -485,7 +485,7 @@ final class NotchController {
             // 与菜单栏「设置…」同一套旗子 + 通知机制：窗口在就直接弹，
             // 窗口是刚重建的就靠 WallView 的 onAppear 消费旗子
             AppContext.shared.pendingDetailNoteID = note.id
-            NotificationCenter.default.post(name: .noteWallOpenDetail, object: nil)
+            NotificationCenter.default.post(name: .stickySideOpenDetail, object: nil)
             self?.collapseNow()
             AppDelegate.bringWallToFront()
         }
@@ -626,7 +626,7 @@ final class NotchController {
         guard let detail = model.detailNote, let store else { return }
         guard let note = store.notes.first(where: { $0.id == detail.id }),
               !note.isLocked, note.deletedAt == nil else {
-            NSLog("NoteWall: 刘海详情写回时发现便签已锁定/删除，放弃草稿")
+            NSLog("StickySide: 刘海详情写回时发现便签已锁定/删除，放弃草稿")
             collapseNow()
             return
         }

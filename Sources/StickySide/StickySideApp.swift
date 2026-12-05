@@ -19,7 +19,7 @@ final class AppContext {
     /// 刘海里点「在便签墙中打开」时要打开的便签 id；消费方式同 pendingOpenSettings。
     var pendingDetailNoteID: UUID? = nil
     /// 捕获面板 ⌘E 带过来的草稿：正文 / 标签 / 纸色。由 `WallView` 消费
-    /// （onAppear 兜底 + noteWallOpenDraft 通知快路），消费完立刻清掉。
+    /// （onAppear 兜底 + stickySideOpenDraft 通知快路），消费完立刻清掉。
     var pendingDraftText: String? = nil
     var pendingDraftTag: String? = nil
     var pendingDraftPaper: Paper? = nil
@@ -28,14 +28,14 @@ final class AppContext {
 
 extension Notification.Name {
     /// 菜单栏「设置…」→ 墙窗口弹设置 sheet
-    static let noteWallOpenSettings = Notification.Name("NoteWall.openSettings")
+    static let stickySideOpenSettings = Notification.Name("StickySide.openSettings")
     /// 刘海「在便签墙中打开」→ 墙窗口弹该便签的详情 sheet
-    static let noteWallOpenDetail = Notification.Name("NoteWall.openDetail")
+    static let stickySideOpenDetail = Notification.Name("StickySide.openDetail")
     /// 捕获面板 ⌘E → 墙窗口把草稿送进英雄纸
-    static let noteWallOpenDraft = Notification.Name("NoteWall.openDraft")
+    static let stickySideOpenDraft = Notification.Name("StickySide.openDraft")
 }
 
-struct NoteWallApp: App {
+struct StickySideApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store: AppStore
 
@@ -211,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 切换仓库的 relaunch（open -n + 旧进程退出）一旦旧进程没能及时退出，就会留下
     /// 两个进程、两扇窗、两个 Dock 图标；新实例启动时清掉老的，保证同一时间只有
     /// 一个实例在跑。只清比自己早启动的：两个人同时点两下，后启动的那个活下来。
-    /// launchDate 拿不到时保守不动手。注意 store 已在 NoteWallApp.init() 里建好，
+    /// launchDate 拿不到时保守不动手。注意 store 已在 StickySideApp.init() 里建好，
     /// 守卫的活是单实例存活、不是读顺序保证（设计 §6 Q1）。
     private func terminateEarlierInstances() {
         guard let bundleID = Bundle.main.bundleIdentifier,
@@ -303,7 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let details = failedSlots.map { slot in
                 "「\(slot.title)」的 \(store.hotkeys.combo(for: slot).display)"
             }.joined(separator: "、")
-            NSLog("NoteWall: 快捷键注册失败（被其他应用占用）：\(details)")
+            NSLog("StickySide: 快捷键注册失败（被其他应用占用）：\(details)")
             store.hotkeyMessage = "\(details) 被其他应用占用，这个快捷键暂时不可用，换一组就好"
             ToastCenter.shared.show("\(names) 的快捷键被其他应用占用，可在设置里更换",
                                     seconds: 6)
@@ -327,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 启动清理（Store.init 内）保留不动，两者互补。
         trashPurgeTimer = Timer(timeInterval: 3600, repeats: true) { _ in
             let n = AppContext.shared.store.purgeExpiredTrash()
-            if n > 0 { NSLog("NoteWall: 回收站过期清理，删除 \(n) 张") }
+            if n > 0 { NSLog("StickySide: 回收站过期清理，删除 \(n) 张") }
         }
         RunLoop.main.add(trashPurgeTimer!, forMode: .common)
 
@@ -439,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppContext.shared.pendingOpenSettings = true
         Self.bringWallToFront()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            NotificationCenter.default.post(name: .noteWallOpenSettings, object: nil)
+            NotificationCenter.default.post(name: .stickySideOpenSettings, object: nil)
         }
     }
 
@@ -491,7 +491,7 @@ enum LaunchAtLogin {
             }
             return SMAppService.mainApp.status == (enabled ? .enabled : .notRegistered)
         } catch {
-            NSLog("NoteWall: 开机自启设置失败 \(error)")
+            NSLog("StickySide: 开机自启设置失败 \(error)")
             return false
         }
     }

@@ -120,7 +120,7 @@ struct BiometricGate: Authenticating {
         if LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &bioErr) { return .touchID }
         var pwdErr: NSError?
         if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &pwdErr) { return .password }
-        NSLog("NoteWall: 验证方式不可用（Touch ID：\(bioErr?.localizedDescription ?? "—")；登录密码：\(pwdErr?.localizedDescription ?? "—")）")
+        NSLog("StickySide: 验证方式不可用（Touch ID：\(bioErr?.localizedDescription ?? "—")；登录密码：\(pwdErr?.localizedDescription ?? "—")）")
         return .none
     }
 

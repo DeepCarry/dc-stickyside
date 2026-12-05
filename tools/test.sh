@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-BIN=.build/release/NoteWall
+BIN=.build/release/StickySide
 if [ ! -x "$BIN" ]; then
   echo "→ 编译 release"
   swift build -c release --disable-sandbox >/dev/null
@@ -35,7 +35,7 @@ echo "── 菜单栏右键菜单（条目 / 快捷键 / target / 点设置能�
 
 echo
 echo "── 菜单「设置…」端到端（真实窗口挂 sheet）"
-"$BIN" --settingsfrommenu
+"$BIN" --settingsfrommenu -AppleShowScrollBars Always
 
 echo
 echo "── 手型光标状态机（进入即变 / 离开去抖 / 点击不闪）"

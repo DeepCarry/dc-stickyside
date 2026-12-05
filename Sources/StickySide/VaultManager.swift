@@ -17,7 +17,7 @@ enum VaultResolution: Equatable {
 enum VaultManager {
     static let defaultsKey = "VaultRootPath"
 
-    /// 启动时解析出的结果。由 NoteWallApp.init() 定好，AppDelegate 读它来决定
+    /// 启动时解析出的结果。由 StickySideApp.init() 定好，AppDelegate 读它来决定
     /// 要不要跳过建 store、接控制器、装快捷键（设计 §2.2）。
     static var launchResolution: VaultResolution?
 

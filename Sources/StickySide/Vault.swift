@@ -173,11 +173,11 @@ final class Vault {
                 "vault.key.corrupt-\(Int(Date().timeIntervalSince1970))")
             do {
                 try FileManager.default.moveItem(at: keyURL, to: bak)
-                NSLog("NoteWall: 密钥文件已损坏，已备份到 \(bak.lastPathComponent)")
+                NSLog("StickySide: 密钥文件已损坏，已备份到 \(bak.lastPathComponent)")
                 keyRegenerated = true
             } catch {
                 // 备份都做不了：不覆盖原文件，返回一把只放内存的临时钥匙。
-                NSLog("NoteWall: 密钥文件已损坏且无法备份：\(error.localizedDescription)")
+                NSLog("StickySide: 密钥文件已损坏且无法备份：\(error.localizedDescription)")
                 keyWriteFailed = true
                 return SymmetricKey(size: .bits256)
             }
@@ -191,7 +191,7 @@ final class Vault {
         } catch {
             // 写不进去：不静默吞掉。返回一把只放内存的临时钥匙，
             // 本次运行的锁定功能停用，旧密文也不会被新钥匙覆盖。
-            NSLog("NoteWall: 密钥写失败：\(error.localizedDescription)")
+            NSLog("StickySide: 密钥写失败：\(error.localizedDescription)")
             keyWriteFailed = true
             return key
         }
