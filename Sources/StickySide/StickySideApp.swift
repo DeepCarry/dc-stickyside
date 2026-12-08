@@ -478,21 +478,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// 用 SMAppService 注册登录项（macOS 13+），不需要特权助手，也不落 LaunchAgent plist。
 enum LaunchAtLogin {
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    static var status: SMAppService.Status { SMAppService.mainApp.status }
 
-    /// 返回是否成功；失败时界面必须回滚，不能显示一个假的开状态
-    @discardableResult
-    static func set(_ enabled: Bool) -> Bool {
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-            return SMAppService.mainApp.status == (enabled ? .enabled : .notRegistered)
-        } catch {
-            NSLog("StickySide: 开机自启设置失败 \(error)")
-            return false
+    static func set(_ enabled: Bool) throws {
+        if enabled {
+            try SMAppService.mainApp.register()
+        } else {
+            try SMAppService.mainApp.unregister()
         }
     }
 }

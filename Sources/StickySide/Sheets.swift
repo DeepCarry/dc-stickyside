@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 import UniformTypeIdentifiers
+import ServiceManagement
 
 // MARK: - 便签详情
 
@@ -685,10 +686,6 @@ struct TrashSheet: View {
 
 // MARK: - 设置
 
-final class SettingsBox: ObservableObject {
-    @Published var launchAtLogin: Bool = LaunchAtLogin.isEnabled
-}
-
 /// 设置里可深链定位的分组。目前只有「屏幕边缘」需要从桌面便签 CTA 跳过去。
 enum SettingsSection: String, Hashable { case edge }
 
@@ -713,7 +710,8 @@ private struct SettingsScrollerOverlay: NSViewRepresentable {
 
 struct SettingsSheet: View {
     @EnvironmentObject private var store: AppStore
-    @StateObject private var box = SettingsBox()
+    @State private var loginItemStatus: SMAppService.Status = .notRegistered
+    @State private var loginItemError: String?
     @State private var confirmEmptyTrash = false
     /// 打开时要定位到的分组；nil = 不定位（快照与 --settingstest 不传）。
     /// 做成可选参数是有意的：`main.swift:771` 的 `--settingstest` 调用点也在
@@ -788,6 +786,62 @@ struct SettingsSheet: View {
         .padding(.bottom, 12)
     }
 
+    private var launchAtLoginRequested: Bool {
+        loginItemStatus == .enabled || loginItemStatus == .requiresApproval
+    }
+
+    private var loginItemRow: some View {
+        let needsApproval = loginItemStatus == .requiresApproval
+        let title = "开机自动启动"
+        let subtitle = loginItemError ?? (needsApproval
+            ? "请在系统设置的登录项中允许随手贴"
+            : "登录时自动打开随手贴")
+
+        return row(title, subtitle: subtitle, showDivider: false) {
+            if RenderFlags.snapshot {
+                FakeSwitch(on: false)
+            } else {
+                if needsApproval {
+                    Button("打开登录项") { SMAppService.openSystemSettingsLoginItems() }
+                }
+                Toggle(title, isOn: Binding(
+                    get: { launchAtLoginRequested },
+                    set: setLaunchAtLogin
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .handCursor()
+            }
+        }
+        .onAppear(perform: refreshLoginItemStatus)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshLoginItemStatus()
+        }
+    }
+
+    private func refreshLoginItemStatus() {
+        guard !RenderFlags.snapshot else { return }
+        let current = LaunchAtLogin.status
+        if current != loginItemStatus {
+            loginItemError = nil
+        }
+        loginItemStatus = current
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        loginItemError = nil
+        do {
+            try LaunchAtLogin.set(enabled)
+        } catch {
+            NSLog("StickySide: 开机自启设置失败 \(error)")
+        }
+        refreshLoginItemStatus()
+
+        if launchAtLoginRequested != enabled {
+            loginItemError = enabled ? "无法开启自动启动，请重试。" : "无法关闭自动启动，请重试。"
+        }
+    }
+
     private var settingsBody: some View {
         VStack(alignment: .leading, spacing: 26) {
                     group("外观") {
@@ -835,20 +889,7 @@ struct SettingsSheet: View {
                                     .toggleStyle(.switch).labelsHidden().handCursor()
                             }
                         }
-                        row("开机自动启动", subtitle: "登录时自动打开随手贴") {
-                            if RenderFlags.snapshot {
-                                FakeSwitch(on: box.launchAtLogin)
-                            } else {
-                                Toggle("", isOn: $box.launchAtLogin)
-                                    .toggleStyle(.switch).labelsHidden().handCursor()
-                                    .onChange(of: box.launchAtLogin) { on in
-                                        // 注册失败要回滚，否则用户以为设成功了
-                                        if !LaunchAtLogin.set(on) {
-                                            box.launchAtLogin = LaunchAtLogin.isEnabled
-                                        }
-                                    }
-                            }
-                        }
+                        loginItemRow
                     }
 
                     group("更新") {

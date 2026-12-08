@@ -26,6 +26,8 @@ StickySide is a lightweight sticky notes and productivity app for macOS. Capture
 
 系统要求：macOS 14+，Apple 芯片。
 
+在「设置 → 通用 → 开机自动启动」开启后，随手贴会在登录 macOS 时打开。如果系统要求授权，可点「打开登录项」前往系统设置。
+
 > 当前版本为 ad-hoc 签名、未做 Apple 公证。首次打开如被系统拦截，请到「系统设置 → 隐私与安全性」里点「仍要打开」放行。
 
 ## 本地构建
