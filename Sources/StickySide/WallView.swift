@@ -22,6 +22,8 @@ enum WallDialog: Equatable, Identifiable {
 
 /// SwiftUI 的 @State 宏在本机工具链下不可用，视图的局部状态统一放在这里。
 final class WallUI: ObservableObject {
+    @Published var browsing = false
+    @Published var temporary = false
     @Published var draft: String = ""
     @Published var paper: Paper = .yellow
     @Published var tag: String = "灵感"
@@ -174,6 +176,9 @@ struct WallView: View {
     private func consumePendingDraft() {
         let ctx = AppContext.shared
         guard let text = ctx.pendingDraftText else { return }
+        ui.browsing = false
+        ui.temporary = ctx.pendingTemporary
+        ctx.pendingTemporary = false
         ui.draft = text
         if let tag = ctx.pendingDraftTag { ui.tag = tag }
         if let paper = ctx.pendingDraftPaper { ui.paper = paper }
@@ -203,13 +208,16 @@ struct WallContent: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            SidebarView(ui: ui)
+            if !ui.browsing { SidebarView(ui: ui) }
             mainArea
         }
         .overlay(alignment: .top) {
             if ui.showSearch {
                 SearchPalette(ui: ui)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { notification in
+            if notification.object as? NSWindow === AppContext.shared.wallWindow { ui.browsing = false }
         }
         .overlay(alignment: .bottom) { toastBar }
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: toast.message)
@@ -249,8 +257,10 @@ struct WallContent: View {
             VStack(spacing: 0) {
                 titleRow
                 filterRow
-                composer
-                capsulesRow
+                if !ui.browsing {
+                    composer
+                    capsulesRow
+                }
             }
             .padding(.horizontal, 26)
             .padding(.top, 16)
@@ -429,6 +439,27 @@ struct WallContent: View {
                     .foregroundStyle(T.textDim)
             }
             Spacer(minLength: 12)
+            Button {
+                guard let window = AppContext.shared.wallWindow else { return }
+                if !ui.browsing {
+                    if let editor = composerText.textView {
+                        editor.unmarkText()
+                        ui.draft = editor.string
+                    }
+                    ui.browsing = true
+                    if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+                } else {
+                    ui.browsing = false
+                    if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+                }
+            } label: {
+                Label(ui.browsing ? "退出浏览" : "全屏浏览",
+                      systemImage: ui.browsing ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.ui(T.auxSize, .medium))
+                    .padding(.horizontal, 6)
+                    .frame(height: 30)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).handCursor().foregroundStyle(T.textDim)
             searchButton
         }
         .padding(.bottom, 14)
@@ -723,6 +754,7 @@ struct WallContent: View {
 
     private var composerSaveControls: some View {
         HStack(spacing: 12) {
+            TemporaryButton(enabled: $ui.temporary, paper: ui.paper)
             Text("⌘ ↩")
                 .font(.ui(T.captionSize))
                 .foregroundStyle(ui.paper.ink.opacity(0.34))
@@ -1140,6 +1172,7 @@ struct WallContent: View {
     private var ghostSlot: some View {
         Button {
             ui.focusComposerToken += 1
+            ui.browsing = false
             pulseComposer()
         } label: {
             HStack(spacing: 6) {
@@ -1436,6 +1469,7 @@ struct WallContent: View {
     }
 
     private func commitDraft() {
+        if ui.browsing { ui.browsing = false; ui.focusComposerToken += 1; return }
         // 0.3.7：正文以英雄纸 NSTextView 的实时文本为准（组字中的拼音也在 string 里），
         // 不要只信 ui.draft——组字期间它还是旧值，按钮就是这么被锁死的。
         // 先读后收组字态：unmarkText 的语义（提交还是丢弃）不影响已读到的串。
@@ -1461,8 +1495,9 @@ struct WallContent: View {
             }
         }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
-            store.add(text: text, paper: ui.paper, tag: ui.tag, image: image)
+            store.add(text: text, paper: ui.paper, tag: ui.tag, image: image, temporary: ui.temporary)
         }
+        ui.temporary = false
         ui.draft = ""
         // 直接清掉 NSTextView 里的串：只清 ui.draft 要等下一次重算才回写，
         // 那一帧没来之前旧文还在，下次组字提交会把它复活（P0-8）。

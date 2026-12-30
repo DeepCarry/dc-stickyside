@@ -111,6 +111,11 @@ enum MenuBarIcon {
         let image = NSImage(size: size)
         image.addRepresentation(rep1)
         image.addRepresentation(rep2)
+        // 资源只提供 1x / 2x，3x 沿用原生矢量绘制。
+        if let three = bitmap(scale: 3) {
+            three.size = size
+            image.addRepresentation(three)
+        }
         image.isTemplate = true
         image.accessibilityDescription = "随手贴"
         return image

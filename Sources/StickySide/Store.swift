@@ -259,6 +259,7 @@ final class AppStore: ObservableObject {
             ToastCenter.shared.show("密钥无法写入，锁定功能已暂停", seconds: 6)
         }
         migrateLegacyLocks()  // 旧版本只有「锁」的 UI，正文还是明文：这里补成真加密
+        expireNotes()
         purgeExpiredTrash()   // 回收站只留 30 天（PRD AC-8），清理连图片一起删
     }
 
@@ -482,7 +483,7 @@ final class AppStore: ObservableObject {
     // MARK: 增删改
 
     @discardableResult
-    func add(text: String, paper: Paper, tag: String, image: NoteImage? = nil, wallID: UUID? = nil) -> Note? {
+    func add(text: String, paper: Paper, tag: String, image: NoteImage? = nil, wallID: UUID? = nil, temporary: Bool = false) -> Note? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || image != nil else { return nil }
         let target = wallID ?? selectedWallID ?? walls.first?.id ?? ensureDefaultWall().id
@@ -490,6 +491,7 @@ final class AppStore: ObservableObject {
         // 待办自动转清单（P2-19）：收进数据层，创建与编辑走同一入口。
         let converted = Checklist.asTodoListIfNeeded(text: trimmed, tag: tag)
         var note = Note(wallID: target, text: converted, paper: paper, tag: tag)
+        if temporary { note.expiresAt = note.createdAt.addingTimeInterval(86400) }
         note.image = image
         note.sortOrder = maxOrder + 100
         notes.append(note)
@@ -527,7 +529,10 @@ final class AppStore: ObservableObject {
 
     func update(_ note: Note) {
         guard let i = notes.firstIndex(where: { $0.id == note.id }) else { return }
+        guard notes[i].deletedAt == nil else { return }
         var n = note
+        n.deletedAt = nil
+        n.expiresAt = notes[i].expiresAt
         // 待办自动转清单（P2-19）：详情/边缘/刘海三路写回的唯一入口。
         n.text = Checklist.asTodoListIfNeeded(text: n.text, tag: n.tag)
         // 脏检查：三路写回共用这一个入口，只看不改时不 bump updatedAt、不落盘。
@@ -643,6 +648,20 @@ final class AppStore: ObservableObject {
         saveNow()
     }
 
+    // 从实际移入时算保留期，离线超过 30 天也能恢复。
+    func expireNotes(now: Date = Date()) {
+        let due = notes.indices.filter { notes[$0].deletedAt == nil && (notes[$0].expiresAt ?? .distantFuture) <= now }
+        guard !due.isEmpty else { return }
+        let ids = Set(due.map { notes[$0].id })
+        for i in due {
+            notes[i].expiresAt = nil
+            notes[i].deletedAt = now
+        }
+        recentCaptures.removeAll { ids.contains($0) }
+        desktopPins.removeAll { ids.contains($0.noteID) }
+        saveNow()
+    }
+
     func delete(_ id: UUID) {
         guard let i = notes.firstIndex(where: { $0.id == id }), notes[i].deletedAt == nil else { return }
         notes[i].deletedAt = Date()
@@ -657,6 +676,7 @@ final class AppStore: ObservableObject {
 
     private func setDeleted(_ id: UUID, _ deleted: Bool) {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
+        if !deleted, let deadline = notes[i].expiresAt, deadline <= Date() { notes[i].expiresAt = nil }
         notes[i].deletedAt = deleted ? Date() : nil
         // 软删除进回收站的便签不能留在桌面上（设计 §6.2）。delete() 自带同款
         // 钩子，这里补的是 undoAdd / redo 等走 setDeleted 的路径；恢复

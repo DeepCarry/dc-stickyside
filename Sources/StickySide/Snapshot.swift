@@ -44,12 +44,13 @@ enum Snapshot {
 
         let view: AnyView
         switch scene {
-        case "capture":
+        case "capture", "wallchoice":
             let m = CaptureModel()
             m.walls = store.walls
             m.wallID = store.walls.first(where: { $0.name == "工作" })?.id
             m.text = "便签不需要更聪明，只需要更快出现。"
             m.tag = "灵感"
+            m.choosingWall = scene == "wallchoice"
             m.pinned = false
             view = AnyView(CaptureView(model: m, onSave: {}, onClose: {}, onPaste: {})
                 .frame(width: 594, height: 268)
@@ -118,6 +119,8 @@ enum Snapshot {
                 .background(T.bg))
         default:
             let ui = WallUI()
+            ui.browsing = scene == "browse"
+            if ui.browsing { store.add(text: "明天上午前核对清单", paper: .yellow, tag: "临时", temporary: true) }
             ui.draft = ""
             // wallimage：给输入区附一张图，用来核对「粘贴后的预览」长什么样
             if scene == "wallimage" {

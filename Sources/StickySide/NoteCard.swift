@@ -365,7 +365,7 @@ struct NoteCard: View {
                     .font(.icon(8))
                     .foregroundStyle(Color(hex: 0xB8860B).opacity(0.85))
             }
-            Text(TimeLabel.card(note.createdAt))
+            timeStamp
                 .font(.ui(T.metaSize))
                 .foregroundStyle(note.paper.ink.opacity(0.45))
         }
@@ -457,12 +457,25 @@ struct NoteCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder private var timeStamp: some View {
+        if let deadline = note.expiresAt, note.deletedAt == nil {
+            TimelineView(.periodic(from: .now, by: 60)) { tick in
+                let minutes = max(0, Int(ceil(deadline.timeIntervalSince(tick.date) / 60)))
+                Label(String(format: "%02d:%02d", minutes / 60, minutes % 60), systemImage: "timer")
+                    .monospacedDigit().fixedSize()
+                    .help("移入回收站时间 " + TimeLabel.full(deadline))
+            }
+        } else {
+            Text(TimeLabel.card(note.createdAt)).help(TimeLabel.full(note.createdAt))
+        }
+    }
+
     private var foot: some View {
         HStack(spacing: 8) {
-            Text(TimeLabel.card(note.createdAt))
+            timeStamp
                 .font(.ui(T.captionSize))
                 .foregroundStyle(note.paper.ink.opacity(0.34))
-                .help(TimeLabel.full(note.createdAt))
+
             Spacer(minLength: 0)
             if showCheckCount, note.isChecklist {
                 let p = note.checklistProgress
