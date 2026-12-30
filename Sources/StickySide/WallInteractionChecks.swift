@@ -64,7 +64,10 @@ enum WallInteractionChecks {
             shot(w, "capture-list.png")
             click(w, 100, 112)
             check(!controller.model.choosingWall && controller.model.wallID == target.id, "点击第二面墙")
-            click(w, 345, 177)
+            // 图片粘贴提示出现时，底栏给提示让出约 46pt，计时按钮同步左移。
+            let hasPasteHint = controller.model.clipboardHasImage
+            print("图片粘贴提示", hasPasteHint)
+            click(w, hasPasteHint ? 300 : 345, 177)
             check(controller.model.temporary, "点亮 24h")
             shot(w, "capture-selected.png")
             click(w, 490, 177)
