@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-BIN=.build/release/StickySide
+BIN="${STICKYSIDE_TEST_BIN:-.build/release/StickySide}"
 if [ ! -x "$BIN" ]; then
   echo "→ 编译 release"
   swift build -c release --disable-sandbox >/dev/null
@@ -12,6 +12,7 @@ fi
 
 echo "── 逻辑自检（清单解析 / 时间显示 / 存档往返）"
 "$BIN" --selftest
+"$BIN" --wallchoicetest
 
 echo
 echo "── 锁定与加密（AES-GCM / 拒绝解锁 / 图片密文 / 旧存档迁移）"

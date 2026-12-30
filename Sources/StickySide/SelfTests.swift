@@ -346,6 +346,23 @@ enum SelfTests {
             s.searchText = "有图"
             check("有图 语法只留带图便签", s.visibleNotes.map(\.id) == [photo.id])
 
+            let timerStore = AppStore(inMemory: true)
+            timerStore.loadDemo(notes: [plain], walls: [home])
+            let timed = timerStore.add(text: "临时", paper: .yellow, tag: "", temporary: true)!
+            let due = timed.createdAt.addingTimeInterval(86400)
+            let encoded = try? JSONEncoder().encode(timed)
+            check("临时期限存档", encoded.flatMap { try? JSONDecoder().decode(Note.self, from: $0) }?.expiresAt == due)
+            timerStore.expireNotes(now: due.addingTimeInterval(-1))
+            check("提前一秒仍在墙上", timerStore.trashedNotes.isEmpty)
+            timerStore.expireNotes(now: due)
+            var stale = timed
+            stale.text = "旧编辑"
+            timerStore.update(stale)
+            timerStore.expireNotes(now: due.addingTimeInterval(100))
+            check("到期一次，旧编辑不复活，普通便签保留", timerStore.trashedNotes.count == 1 && timerStore.trashedNotes.first?.deletedAt == due)
+            timerStore.restore(timed.id)
+            timerStore.expireNotes(now: due.addingTimeInterval(200))
+            check("恢复为普通便签", timerStore.trashedNotes.isEmpty && timerStore.notes.first { $0.id == timed.id }?.expiresAt == nil)
             let removed = s.purgeExpiredTrash()
             check("回收站 30 天自动清理", removed == 1 && !s.notes.contains { $0.id == oldTrash.id })
             check("未到期的回收站便签保留", s.notes.contains { $0.id == freshTrash.id })

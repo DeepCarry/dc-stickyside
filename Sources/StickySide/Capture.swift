@@ -14,9 +14,17 @@ final class CaptureModel: ObservableObject {
     @Published var clipboardHasImage: Bool = false
     /// 存到哪面墙。给默认值而不是留空：面板里必须能看见「存到哪儿」，否则用户会以为进了「全部」。
     @Published var wallID: UUID? = nil
+    @Published var temporary = false
+    @Published var highlightedWall: UUID?
+    var choosingWall: Bool {
+        get { highlightedWall != nil }
+        set { highlightedWall = newValue ? (wallID ?? walls.first?.id) : nil }
+    }
     @Published var walls: [Wall] = []
 
     func reset() {
+        temporary = false
+        choosingWall = false
         text = ""
         image = nil
         hint = ""
@@ -88,6 +96,7 @@ final class CaptureController {
         guard let store else { return }
         didSave = false
         // 墙列表每次唤起都刷新：面板可能开着的时候在别处新建了墙
+        model.choosingWall = false
         model.walls = store.walls.sorted { $0.sortOrder < $1.sortOrder }
         model.wallID = store.selectedWallID ?? model.walls.first?.id
         model.paper = .yellow
@@ -208,7 +217,22 @@ final class CaptureController {
     private func handleKey(_ event: NSEvent) -> Bool {
         // Esc：取消，不保存。草稿留在 model 里，下次 ⌥Space 还在（P0-4）。
         if event.keyCode == 53 {
+            if model.choosingWall { model.choosingWall = false; return true }
             hide(resetDraft: false)
+            return true
+        }
+        if model.choosingWall {
+            guard !model.walls.isEmpty else { return true }
+            let index = model.walls.firstIndex { $0.id == model.highlightedWall } ?? 0
+            switch event.keyCode {
+            case 125, 126:
+                let delta = event.keyCode == 125 ? 1 : -1
+                model.highlightedWall = model.walls[(index + delta + model.walls.count) % model.walls.count].id
+            case 36:
+                model.wallID = model.highlightedWall
+                model.choosingWall = false
+            default: return !event.modifierFlags.contains(.command)
+            }
             return true
         }
         // ⌘↩ 保存
@@ -252,6 +276,7 @@ final class CaptureController {
 
     private func expand() {
         // 草稿先交出去再收起：hide() 会 reset model，顺序反了草稿就丢了（P0-3）。
+        AppContext.shared.pendingTemporary = model.temporary
         AppContext.shared.pendingDraftText = model.text
         AppContext.shared.pendingDraftTag = model.tag
         AppContext.shared.pendingDraftPaper = model.paper
@@ -285,7 +310,7 @@ final class CaptureController {
         // 待办自动转清单已收进 Store.add（P2-19），这里不再 inline 判断。
         didSave = true
         store.add(text: text, paper: model.paper, tag: model.tag,
-                  image: noteImage, wallID: model.wallID)
+                  image: noteImage, wallID: model.wallID, temporary: model.temporary)
         if model.pinned {
             model.reset()
             didSave = false
@@ -345,6 +370,31 @@ struct CaptureView: View {
                                      startPoint: .top, endPoint: .bottom))
                 .allowsHitTesting(false)
         )
+        .allowsHitTesting(!model.choosingWall)
+        .accessibilityHidden(model.choosingWall)
+        .overlay {
+            if model.choosingWall {
+                VStack(spacing: 6) {
+                    HStack {
+                        Text("保存到便签墙").font(.headline)
+                        Spacer()
+                        Button("取消") { model.choosingWall = false }.buttonStyle(.plain).handCursor()
+                    }
+                    ViewThatFits(in: .vertical) {
+                        wallRows.fixedSize(horizontal: false, vertical: true)
+                        ScrollViewReader { proxy in
+                            ScrollView { wallRows }
+                                .onChange(of: model.highlightedWall, initial: true) { _, id in
+                                    if let id { proxy.scrollTo(id, anchor: .center) }
+                                }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(16).foregroundStyle(model.paper.ink)
+                .background(model.paper.paper, in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
         .padding(24)
         .background(dropSurface)
     }
@@ -474,13 +524,33 @@ struct CaptureView: View {
         .padding(.top, 10)
     }
 
+    private var wallRows: some View {
+        VStack(spacing: 2) {
+            ForEach(model.walls) { wall in
+                Button {
+                    model.wallID = wall.id
+                    model.choosingWall = false
+                } label: {
+                    HStack {
+                        Image(systemName: model.highlightedWall == wall.id ? "checkmark.circle.fill" : "circle")
+                        Text(wall.name).lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(7).contentShape(Rectangle())
+                    .background(model.highlightedWall == wall.id ? model.paper.ink.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain).handCursor()
+            }
+        }
+    }
+
     private var footer: some View {
         HStack(spacing: 10) {
-            wallPicker
+            wallPicker.frame(maxWidth: 110, alignment: .leading)
             paperTrack
+            TemporaryButton(enabled: $model.temporary, paper: model.paper)
             Spacer(minLength: 8)
             if !model.hint.isEmpty {
-                Text(model.hint)
+                Text(model.hint).lineLimit(1)
                     .font(.ui(T.captionSize))
                     .foregroundStyle(model.paper.ink.opacity(0.45))
             }
@@ -503,19 +573,9 @@ struct CaptureView: View {
         if RenderFlags.snapshot || model.walls.count <= 1 {
             wallChip
         } else {
-            Menu {
-                ForEach(model.walls) { w in
-                    Button {
-                        model.wallID = w.id
-                    } label: {
-                        Label(w.name, systemImage: model.wallID == w.id ? "checkmark" : "square.stack")
-                    }
-                }
-            } label: { wallChip }
-            .menuStyle(.borderlessButton).handCursor()
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("选择存到哪面墙")
+            Button { model.choosingWall = true } label: { wallChip }
+                .buttonStyle(.plain).handCursor()
+                .help("选择存到哪面墙")
         }
     }
 
@@ -563,5 +623,24 @@ struct CaptureView: View {
                         .strokeBorder(model.paper.ink.opacity(0.07), lineWidth: 1)
                 )
         )
+    }
+}
+
+struct TemporaryButton: View {
+    @Binding var enabled: Bool
+    let paper: Paper
+
+    var body: some View {
+        Button { enabled.toggle() } label: {
+            Label("24h", systemImage: enabled ? "checkmark.circle.fill" : "timer")
+                .font(.ui(T.metaSize, .medium)).fixedSize()
+                .padding(.horizontal, 8).frame(height: 24)
+                .foregroundStyle(enabled ? paper.paper : paper.ink)
+                .background(enabled ? paper.ink : paper.ink.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain).handCursor()
+        .help("临时便签 · 保存 24 小时后移入回收站，可恢复 30 天")
+        .accessibilityLabel("24 小时临时便签")
+        .accessibilityValue(enabled ? "开启" : "关闭")
     }
 }

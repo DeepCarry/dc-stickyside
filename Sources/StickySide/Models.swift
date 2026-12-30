@@ -69,6 +69,7 @@ struct Note: Codable, Identifiable, Hashable {
     var isFavorite: Bool? = nil
     /// 收藏态：老存档里没有这一项，读出来就是没收藏。
     var favorite: Bool { isFavorite ?? false }
+    var expiresAt: Date? = nil
     var deletedAt: Date? = nil      // 软删除：进回收站
     var image: NoteImage? = nil
 

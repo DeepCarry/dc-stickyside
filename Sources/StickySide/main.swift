@@ -572,6 +572,49 @@ if args.contains("--notchtest") {
 
 // 调试：把捕获面板显示几秒，供外部截屏取证（不落任何数据）
 // 调试：把捕获面板显示 5 秒，供外部截屏取证（不落任何数据）
+if args.contains("--wallclicktest") || args.contains("--captureclicktest") {
+    MainActor.assumeIsolated { WallInteractionChecks.run(capture: args.contains("--captureclicktest")) }
+}
+
+if args.contains("--wallchoicetest") {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let store = AppStore.demo()
+        let capture = CaptureController.shared
+        capture.attach(store: store)
+        capture.model.text = "临时草稿"
+        capture.model.temporary = true
+        capture.show()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        guard let panel = NSApp.windows.compactMap({ $0 as? CapturePanel }).first,
+              panel.isVisible, panel.collectionBehavior.contains(.fullScreenAuxiliary),
+              let original = capture.model.wallID else { exit(1) }
+        func press(_ code: UInt16) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                        timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                        characters: "", charactersIgnoringModifiers: "",
+                                        isARepeat: false, keyCode: code)!
+            panel.keyDown(with: event)
+        }
+        capture.model.choosingWall = true
+        press(125)
+        guard let next = capture.model.highlightedWall, next != original else { exit(1) }
+        press(53)
+        guard panel.isVisible, capture.model.wallID == original, !capture.model.choosingWall else { exit(1) }
+        capture.model.choosingWall = true
+        press(125)
+        press(36)
+        guard capture.model.wallID == next, !capture.model.choosingWall else { exit(1) }
+        capture.save()
+        guard let saved = store.notes.last, saved.text == "临时草稿", saved.wallID == next,
+              saved.expiresAt != nil else { exit(1) }
+        capture.hide()
+        print("✓ 快捷添加面板选墙、取消、确认、倒计时保存")
+        exit(0)
+    }
+}
+
 if args.contains("--capturetest") {
     MainActor.assumeIsolated {
         _ = NSApplication.shared
@@ -2772,17 +2815,7 @@ if args.contains("--settingsfrommenu") {
         settle(1.2)
         check("点「设置…」后设置 sheet 挂上了", win.attachedSheet != nil)
 
-        // 取证：按 windowNumber 直接截窗口，不依赖它是否在当前 Space。
-        // 前台被别的 App（尤其全屏 App）占着时，整屏截图根本拍不到我们。
-        func shot(_ number: Int, _ path: String) -> Int {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            proc.arguments = ["-x", "-o", "-l", "\(number)", path]
-            try? proc.run()
-            proc.waitUntilExit()
-            return (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) as? Int ?? 0
-        }
-        let wallBytes = shot(win.windowNumber, "/tmp/sfm-wall.png")
+        let wallBytes = WallInteractionChecks.shot(win, "/tmp/sfm-wall.png")
         check("墙窗口截图非空（\(wallBytes / 1024) KB）", wallBytes > 10_000)
         if let sheet = win.attachedSheet {
             func settingsScrollView(in view: NSView) -> NSScrollView? {
@@ -2807,7 +2840,7 @@ if args.contains("--settingsfrommenu") {
             } else {
                 check("设置 sheet 有可见滚动指示器的滚动区域", false)
             }
-            let sheetBytes = shot(sheet.windowNumber, "/tmp/sfm-sheet.png")
+            let sheetBytes = WallInteractionChecks.shot(sheet, "/tmp/sfm-sheet.png")
             print("  诊断 设置 sheet 窗口 #\(sheet.windowNumber)，截图 \(sheetBytes / 1024) KB")
             check("设置 sheet 截图非空（\(sheetBytes / 1024) KB）", sheetBytes > 10_000)
         } else {

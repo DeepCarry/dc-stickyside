@@ -20,6 +20,7 @@ final class AppContext {
     var pendingDetailNoteID: UUID? = nil
     /// 捕获面板 ⌘E 带过来的草稿：正文 / 标签 / 纸色。由 `WallView` 消费
     /// （onAppear 兜底 + stickySideOpenDraft 通知快路），消费完立刻清掉。
+    var pendingTemporary = false
     var pendingDraftText: String? = nil
     var pendingDraftTag: String? = nil
     var pendingDraftPaper: Paper? = nil
@@ -320,6 +321,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppContext.shared.store.noteUserActivity()
             return event
         }
+
+        let expiry = Timer(timeInterval: 15, repeats: true) { _ in
+            AppContext.shared.store.expireNotes()
+        }
+        RunLoop.main.add(expiry, forMode: .common)
 
         // 回收站过期清理（P2-17）：每小时跑一次（过滤全量 notes 一次，成本可忽略）。
         // purgeExpiredTrash 本身只在有过期项时才 saveNow()，无过期时零写盘。
