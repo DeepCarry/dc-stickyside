@@ -19,7 +19,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p candidate
-          gh release download v0.3.28 -R "$GITHUB_REPOSITORY" -p 'StickySide-0.3.28.*' -D candidate
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/978880493" > candidate/StickySide-0.3.28.dmg
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/978880495" > candidate/StickySide-0.3.28.zip
           cd candidate
           printf '%s\n' \
             '87845d04885ecebe6a987c805a8ce08d475bdecc75fa199bbde7b8bf7664075f  StickySide-0.3.28.dmg' \
