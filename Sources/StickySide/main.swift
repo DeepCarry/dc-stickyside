@@ -26,67 +26,88 @@ if args.contains("--menubaricon") || args.contains("--mbgeom") {
             print(ok ? "✓ \(name)" : "✗ \(name)")
             if !ok { failures += 1 }
         }
-        let image = MenuBarIcon.statusImage()
-        let override = UserDefaults.standard.double(forKey: "MenuBarIconDisplayScale")
-        let side = (1...2).contains(override) ? 18 * override : 18
-        check("18pt 画布与显示倍率", image.size == NSSize(width: side, height: side))
-        check("模板图", image.isTemplate)
-        check("无障碍描述", image.accessibilityDescription == "随手贴")
-        check("三档位图", image.representations.count == 3)
         let dir = URL(fileURLWithPath: "shots/menubar", isDirectory: true)
-        var reference: [CGFloat] = []
-        for scale in 1...3 {
-            let n = 18 * scale
-            let tag = "\(scale)x"
-            guard let rep = image.representations.first(where: {
-                $0.pixelsWide == n && $0.pixelsHigh == n
-            }) as? NSBitmapImageRep else {
-                check("\(tag) 缺失", false)
-                continue
-            }
-            let metrics = MenuBarIcon.measure(rep, scale: CGFloat(scale))
-            let bounds = metrics.bbox
-            print("\(tag) 覆盖率 \(metrics.coverage)，范围 \(bounds)")
-            let range = scale == 1 ? 0.40...0.54 : 0.42...0.56
-            check("\(tag) 实心纸面覆盖率", range.contains(metrics.coverage))
-            check("\(tag) 尺寸与留白", bounds.width >= 15 && bounds.height >= 13.5 &&
-                  CGRect(x: 0.75, y: 0.75, width: 16.5, height: 16.5).contains(bounds) &&
-                  metrics.opaqueCorners == 0)
-
-            // 对每个 1pt 方格求平均透明度，统一比较 18×18，原点在左上。
-            var mask = [CGFloat](repeating: 0, count: 18 * 18)
-            for y in 0..<n {
-                var row = ""
-                for x in 0..<n {
-                    let alpha = rep.colorAt(x: x, y: y)?.alphaComponent ?? 0
-                    mask[(y / scale) * 18 + x / scale] += alpha / CGFloat(scale * scale)
-                    if args.contains("--iconmap") { row += alpha > 0.5 ? "#" : (alpha > 0.1 ? "+" : ".") }
-                }
-                if !row.isEmpty { print(row) }
-            }
-            func ink(_ x: Int, _ y: Int) -> CGFloat { mask[y * 18 + x] }
-            check("\(tag) 左上两笔光芒", ink(2, 2) > 0.4 && ink(5, 2) > 0.4 && ink(4, 2) < 0.1)
-            check("\(tag) 斜图钉与透明缝", ink(12, 2) > 0.8 && ink(11, 4) > 0.7 && ink(12, 6) < 0.35)
-            check("\(tag) 双眼镂空", ink(6, 8) < 0.25 && ink(9, 8) < 0.3 && ink(8, 8) > 0.9)
-            check("\(tag) 微笑弧线", ink(5, 11) < 0.4 && ink(8, 12) < 0.35 &&
-                  ink(11, 10) < 0.4 && ink(8, 11) > 0.75 && ink(8, 14) > 0.9)
-            check("\(tag) 折角和切口", ink(13, 13) > 0.85 && ink(12, 13) < 0.35 && ink(15, 15) < 0.1)
-            if reference.isEmpty {
-                reference = mask
-            } else {
-                let delta = zip(reference, mask).reduce(CGFloat.zero) { $0 + abs($1.0 - $1.1) }
-                check("\(tag) 与 1x 同形", delta / CGFloat(mask.count) < 0.04)
-            }
-            do {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                guard let data = rep.representation(using: .png, properties: [:]) else {
-                    check("\(tag) PNG 编码", false)
+        var blackMasks: [Int: [CGFloat]] = [:]
+        let images = [false, true].map { whiteInk -> NSImage in
+            let image = MenuBarIcon.statusImage(whiteInk: whiteInk)
+            print(whiteInk ? "深底白色" : "浅底黑色")
+            let override = UserDefaults.standard.double(forKey: "MenuBarIconDisplayScale")
+            let side = (1...2).contains(override) ? 18 * override : 18
+            check("18pt 画布与显示倍率", image.size == NSSize(width: side, height: side))
+            check("模板图", image.isTemplate)
+            check("无障碍描述", image.accessibilityDescription == "随手贴")
+            check("三档位图", image.representations.count == 3)
+            var reference: [CGFloat] = []
+            for scale in 1...3 {
+                let n = 18 * scale
+                let tag = "\(scale)x"
+                guard let rep = image.representations.first(where: {
+                    $0.pixelsWide == n && $0.pixelsHigh == n
+                }) as? NSBitmapImageRep else {
+                    check("\(tag) 缺失", false)
                     continue
                 }
-                try data.write(to: dir.appendingPathComponent("live-\(tag).png"))
-            } catch {
-                check("\(tag) 导出失败 \(error)", false)
+                let metrics = MenuBarIcon.measure(rep, scale: CGFloat(scale))
+                let bounds = metrics.bbox
+                print("\(tag) 覆盖率 \(metrics.coverage)，范围 \(bounds)")
+                let range = scale == 1 ? 0.40...0.54 : 0.42...0.56
+                check("\(tag) 实心纸面覆盖率", range.contains(metrics.coverage))
+                check("\(tag) 尺寸与留白", bounds.width >= 15 && bounds.height >= 13.5 &&
+                      CGRect(x: 0.75, y: 0.75, width: 16.5, height: 16.5).contains(bounds) &&
+                      metrics.opaqueCorners == 0)
+
+                // 对每个 1pt 方格求平均透明度，统一比较 18×18，原点在左上。
+                var mask = [CGFloat](repeating: 0, count: 18 * 18)
+                for y in 0..<n {
+                    var row = ""
+                    for x in 0..<n {
+                        let alpha = rep.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                        mask[(y / scale) * 18 + x / scale] += alpha / CGFloat(scale * scale)
+                        if args.contains("--iconmap") { row += alpha > 0.5 ? "#" : (alpha > 0.1 ? "+" : ".") }
+                    }
+                    if !row.isEmpty { print(row) }
+                }
+                func ink(_ x: Int, _ y: Int) -> CGFloat { mask[y * 18 + x] }
+                check("\(tag) 左上两笔光芒", ink(2, 2) > 0.4 && ink(5, 2) > 0.4 && ink(4, 2) < 0.1)
+                check("\(tag) 斜图钉与透明缝", ink(12, 2) > 0.8 && ink(11, 4) > 0.7 && ink(12, 6) < 0.35)
+                check("\(tag) 双眼镂空", ink(6, 8) < 0.25 && ink(9, 8) < 0.3 && ink(8, 8) > 0.9)
+                check("\(tag) 微笑弧线", ink(5, 11) < 0.4 && ink(8, 12) < 0.35 &&
+                      ink(11, 10) < 0.4 && ink(8, 11) > 0.75 && ink(8, 14) > 0.9)
+                check("\(tag) 折角和切口", ink(13, 13) > 0.85 && ink(12, 13) < 0.35 && ink(15, 15) < 0.1)
+                if let light = blackMasks[scale] {
+                    // 白色版仅做笔宽补偿，核对镂空面积方向及改动上限。
+                    func loss(_ x: Range<Int>, _ y: Range<Int>) -> CGFloat {
+                        var delta: CGFloat = 0
+                        for row in y {
+                            for col in x { delta += light[row * 18 + col] - ink(col, row) }
+                        }
+                        return delta
+                    }
+                    check("\(tag) 双眼补偿", loss(5..<8, 7..<10) > 0.1 && loss(8..<11, 7..<10) > 0.1)
+                    check("\(tag) 嘴巴补偿", loss(4..<12, 10..<14) > 0.5)
+                    check("\(tag) 折角与图钉间隙", loss(12..<16, 11..<15) > 0.1 && loss(8..<15, 3..<7) > 0.1)
+                    check("\(tag) 明暗轮廓一致", zip(light, mask).allSatisfy { abs($0 - $1) < 0.25 })
+                } else if !whiteInk {
+                    blackMasks[scale] = mask
+                }
+                if reference.isEmpty {
+                    reference = mask
+                } else {
+                    let delta = zip(reference, mask).reduce(CGFloat.zero) { $0 + abs($1.0 - $1.1) }
+                    check("\(tag) 与 1x 同形", delta / CGFloat(mask.count) < 0.04)
+                }
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    guard let data = rep.representation(using: .png, properties: [:]) else {
+                        check("\(tag) PNG 编码", false)
+                        continue
+                    }
+                    try data.write(to: dir.appendingPathComponent("live-\(whiteInk ? "dark-" : "")\(tag).png"))
+                } catch {
+                    check("\(tag) 导出失败 \(error)", false)
+                }
             }
+            return image
         }
         // 左到右为 1x、2x、3x，直接使用成品的 alpha 蒙版检查深浅底。
         if let sheet = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 648, pixelsHigh: 432,
@@ -95,12 +116,12 @@ if args.contains("--menubaricon") || args.contains("--mbgeom") {
                                         bytesPerRow: 0, bitsPerPixel: 0),
            let ctx = NSGraphicsContext(bitmapImageRep: sheet)?.cgContext {
             ctx.interpolationQuality = .none
-            for rep in image.representations {
-                guard let mask = (rep as? NSBitmapImageRep)?.cgImage else {
-                    check("读取倍率蒙版", false)
-                    continue
-                }
-                for row in 0...1 {
+            for (row, image) in images.reversed().enumerated() {
+                for rep in image.representations {
+                    guard let mask = (rep as? NSBitmapImageRep)?.cgImage else {
+                        check("读取倍率蒙版", false)
+                        continue
+                    }
                     let rect = CGRect(x: (mask.width / 18 - 1) * 216, y: row * 216, width: 216, height: 216)
                     ctx.saveGState()
                     ctx.setFillColor(gray: row == 0 ? 0.15 : 0.95, alpha: 1)

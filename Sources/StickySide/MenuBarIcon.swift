@@ -4,10 +4,23 @@ import AppKit
 enum MenuBarIcon {
     static let size = NSSize(width: 18, height: 18)
 
-    static func statusImage() -> NSImage {
+    // 菜单栏可能随壁纸变化，按钮与应用不一定同色。只在明暗切换时换模板，
+    // 避免 AppKit 在 vibrant 和普通外观之间切换时反复重绘。
+    @MainActor
+    static func install(on button: NSStatusBarButton) -> NSKeyValueObservation {
+        let black = statusImage(whiteInk: false)
+        let white = statusImage(whiteInk: true)
+        return button.observe(\.effectiveAppearance, options: [.initial, .new]) { button, _ in
+            let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let image = dark ? white : black
+            if button.image !== image { button.image = image }
+        }
+    }
+
+    static func statusImage(whiteInk: Bool = false) -> NSImage {
         let image = NSImage(size: size)
         for scale in [CGFloat(1), 2, 3] {
-            if let rep = bitmap(scale: scale) {
+            if let rep = bitmap(scale: scale, whiteInk: whiteInk) {
                 rep.size = size
                 image.addRepresentation(rep)
             }
@@ -21,7 +34,7 @@ enum MenuBarIcon {
         return image
     }
 
-    private static func bitmap(scale: CGFloat) -> NSBitmapImageRep? {
+    private static func bitmap(scale: CGFloat, whiteInk: Bool) -> NSBitmapImageRep? {
         let px = Int(size.width * scale)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -31,12 +44,14 @@ enum MenuBarIcon {
         ctx.clear(CGRect(x: 0, y: 0, width: px, height: px))
         ctx.translateBy(x: 0, y: CGFloat(px))
         ctx.scaleBy(x: scale, y: -scale)
-        drawGlyph(in: ctx, scale: scale)
+        drawGlyph(in: ctx, scale: scale, whiteInk: whiteInk)
         return rep
     }
 
     // 设计坐标原点在左上，纸张向左微倾，右下角翻起。
-    private static func drawGlyph(in ctx: CGContext, scale: CGFloat) {
+    private static func drawGlyph(in ctx: CGContext, scale: CGFloat, whiteInk: Bool) {
+        // 亮色纸面会让深色镂空显细。仅调整笔宽，所有中心线、角度和外轮廓保持不变。
+        let correction: CGFloat = whiteInk ? 0.10 : 0
         ctx.setFillColor(gray: 0, alpha: 1)
         ctx.setStrokeColor(gray: 0, alpha: 1)
         ctx.setLineCap(.round)
@@ -58,14 +73,14 @@ enum MenuBarIcon {
         ctx.fillPath()
 
         ctx.setBlendMode(.destinationOut)
-        ctx.setLineWidth(1)
+        ctx.setLineWidth(1 + correction)
         ctx.move(to: CGPoint(x: 12.1, y: 17))
         ctx.addArc(tangent1End: CGPoint(x: 12.1, y: 12.2), tangent2End: CGPoint(x: 17, y: 12.2), radius: 1.6)
         ctx.addLine(to: CGPoint(x: 17, y: 12.2))
         ctx.strokePath()
 
         // 笑脸用透明笔画，1x 稍加粗，保留眼睛与嘴角之间的空白。
-        ctx.setLineWidth(scale == 1 ? 1.65 : 1.45)
+        ctx.setLineWidth((scale == 1 ? 1.65 : 1.45) + correction)
         for x in [CGFloat(6.25), 10.05] {
             ctx.move(to: CGPoint(x: x, y: 8))
             ctx.addLine(to: CGPoint(x: x, y: 8.95))
@@ -78,7 +93,7 @@ enum MenuBarIcon {
         ctx.restoreGState()
 
         // 左上保留两笔光芒，呼应应用图标。
-        ctx.setLineWidth(1.2)
+        ctx.setLineWidth(1.2 - correction)
         ctx.move(to: CGPoint(x: 2.35, y: 1.9))
         ctx.addLine(to: CGPoint(x: 3.45, y: 2.9))
         ctx.move(to: CGPoint(x: 5.55, y: 1.55))
@@ -99,7 +114,7 @@ enum MenuBarIcon {
         let head = CGRect(x: -1.95, y: -1.15, width: 3.9, height: 2.3)
         ctx.setBlendMode(.destinationOut)
         ctx.addPath(pin)
-        ctx.setLineWidth(2)
+        ctx.setLineWidth(2 + 2 * correction)
         ctx.strokePath()
         ctx.strokeEllipse(in: head)
         ctx.setBlendMode(.normal)

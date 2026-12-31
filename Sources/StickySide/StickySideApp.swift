@@ -203,6 +203,7 @@ struct WindowAccessor: NSViewRepresentable {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
+    private var statusAppearance: NSKeyValueObservation?
     /// 闲置活动监视器（D5）：不保留会被释放，监视器静默失效。
     private var activityMonitor: Any? = nil
     /// 回收站每小时清理计时器（P2-17）：不保留会被释放。
@@ -395,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 菜单栏常驻入口：既是无刘海设备的降级方案，也是快捷键没记住时的兜底
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = MenuBarIcon.statusImage()
+        if let button = item.button { statusAppearance = MenuBarIcon.install(on: button) }
         item.menu = Self.makeStatusMenu(target: self)
         statusItem = item
     }
