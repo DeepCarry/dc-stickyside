@@ -15,10 +15,6 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/StickySide"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-# 菜单栏模板图标（设计稿位图 1x/2x）：文件在才拷，缺失时 App 内自动回退代码绘制
-for icon in Resources/StickySideMenuBar.png Resources/StickySideMenuBar@2x.png; do
-  if [ -f "$icon" ]; then cp "$icon" "$APP/Contents/Resources/"; fi
-done
 # 嵌 Sparkle.framework（plan-052 Task 3）：SPM 动态库产物在 .build/<config>/ 下。
 # 找不到就直接失败，别等启动时才报 library validation 错。
 SPARKLE_FW=".build/$CONFIG/Sparkle.framework"
@@ -38,8 +34,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleLocalizations</key><array><string>zh_CN</string><string>zh_TW</string><string>en</string></array>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.3.27</string>
-  <key>CFBundleVersion</key><string>57</string>
+  <key>CFBundleShortVersionString</key><string>0.3.28</string>
+  <key>CFBundleVersion</key><string>58</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

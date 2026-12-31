@@ -18,246 +18,134 @@ if args.contains("--snapshot") {
     exit(0)
 }
 
-// 菜单栏图标：形状、留白、卷边、勾选挖空（不弹 UI，纯位图断言）
-if args.contains("--menubaricon") {
+// 直接检查菜单栏使用的图像，避免另画一套测试图而漏掉打包或倍率差异。
+if args.contains("--menubaricon") || args.contains("--mbgeom") {
     MainActor.assumeIsolated {
-        _ = NSApplication.shared
         var failures = 0
-        func check(_ name: String, _ ok: Bool, _ detail: String = "") {
-            print(ok ? "✓ \(name)" : "✗ \(name)\(detail.isEmpty ? "" : "  ← \(detail)")")
+        func check(_ name: String, _ ok: Bool) {
+            print(ok ? "✓ \(name)" : "✗ \(name)")
             if !ok { failures += 1 }
         }
-
-        let image = MenuBarIcon.make()
-        check("画布 18×18", image.size == NSSize(width: 18, height: 18), "\(image.size)")
-        // 菜单栏里所有图标都是单色的：必须是模板图，系统按明暗自动反色
-        check("是模板图（系统自动反色，单色）", image.isTemplate)
-        check("带无障碍描述", image.accessibilityDescription == "随手贴")
-        check("备了 1x/2x/3x 三档（外接屏不糊）", image.representations.count >= 3,
-              "\(image.representations.count)")
-
-        guard let one = MenuBarIcon.bitmap(scale: 1),
-              let two = MenuBarIcon.bitmap(scale: 2),
-              let three = MenuBarIcon.bitmap(scale: 3) else {
-            print("✗ 栅格化失败"); exit(1)
-        }
-        let m1 = MenuBarIcon.measure(one, scale: 1)
-        let m2 = MenuBarIcon.measure(two, scale: 2)
-        let m3 = MenuBarIcon.measure(three, scale: 3)
-        func pct(_ d: Double) -> String { String(format: "%.1f%%", d * 100) }
-        print("  诊断 1x：覆盖 \(pct(m1.coverage)) bbox \(m1.bbox)")
-        print("  诊断 2x：覆盖 \(pct(m2.coverage)) bbox \(m2.bbox)")
-        print("  诊断 3x：覆盖 \(pct(m3.coverage)) bbox \(m3.bbox)")
-        if args.contains("--iconmap") {
-            // 点阵真值：`#` 不透明、`+` 半透、`.` 透明。
-            // 行标签是**设计 y**（原点左下），所以最上面一行就是图标的上边。
-            for (rep, tag) in [(one, "1x"), (two, "2x")] {
-                let w = rep.pixelsWide, h = rep.pixelsHigh
-                let s = CGFloat(w) / 18
-                print("\n  [\(tag)] " + (0..<w).map { String($0 % 10) }.joined()
-                      + "   ← x（像素列，÷\(Int(s)) 即 pt）")
-                for dy in stride(from: h - 1, through: 0, by: -1) {
-                    var row = ""
-                    for x in 0..<w {
-                        let a = rep.colorAt(x: x, y: h - 1 - dy)?.alphaComponent ?? 0
-                        row += a > 0.5 ? "#" : (a > 0.1 ? "+" : ".")
-                    }
-                    print(String(format: "%3d  ", dy) + row)
-                }
-            }
-        }
-
-        // 实心版：纸面是填满的，覆盖率必然明显高于线稿；太高说明三张粘成一块、缝被吃掉
-        check("1x 覆盖率在 40%~54%（实心纸面，实得 \(pct(m1.coverage))）", (0.40...0.54).contains(m1.coverage))
-        check("2x 覆盖率在 42%~56%（实得 \(pct(m2.coverage))）", (0.42...0.56).contains(m2.coverage))
-
-        // 尺寸：三张纸摊开后的包围盒（实测 16×15pt）
-        check("内容宽 ≥ 15pt（实得 \(String(format: "%.1f", m2.bbox.width))）", m2.bbox.width >= 15.0)
-        check("内容高 ≥ 13.5pt（实得 \(String(format: "%.1f", m2.bbox.height))）", m2.bbox.height >= 13.5)
-        // 18pt 画布要留出呼吸：四周各 ≥0.75pt（实测 1.0pt）
-        check("四周留白 ≥ 0.75pt（2x bbox \(m2.bbox)）",
-              m2.bbox.minX >= 0.75 && m2.bbox.minY >= 0.75 &&
-              m2.bbox.maxX <= 17.25 && m2.bbox.maxY <= 17.25)
-        check("四角透明（实得 \(m1.opaqueCorners) 个不透明角）", m1.opaqueCorners == 0)
-
-        func ink2(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Int {
-            MenuBarIcon.ink(in: two, rect: NSRect(x: x, y: y, width: w, height: h), scale: 2)
-        }
-        func hole2(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Int {
-            MenuBarIcon.holes(in: two, rect: NSRect(x: x, y: y, width: w, height: h), scale: 2)
-        }
-
-        // ① 关系要对：形状实心、内容镂空
-        let blank = hole2(4.6, 3.4, 4.0, 1.4)         // 第四行字下面那块空白纸面
-        let content = hole2(4.0, 5.8, 6.0, 6.8)       // 勾选框 + 四条线所在的整块
-        print("  诊断 纸面空白区 \(blank) px（应 0） 内容区镂空 \(content) px（应 >0）")
-        check("纸面是实心的（空白处 \(blank) px 透明）", blank == 0)
-        check("内容是镂空的（内容区 \(content) px 透明）", content >= 20)
-
-        let checkBox = hole2(4.5, 10.9, 1.5, 1.5)     // 勾选框内部
-        print("  诊断 勾选框镂空 \(checkBox) px")
-        check("勾选框内部镂空（实得 \(checkBox) px）", checkBox >= 3)
-
-        // ② 三张纸：左右两侧都露出后纸，并且用透明缝与前纸隔开
-        let leftBack = ink2(0.9, 4.5, 1.8, 9.5)
-        let rightBack = ink2(15.2, 4.5, 1.8, 9.5)
-        let leftSeam = hole2(2.85, 5.0, 0.35, 4.0)
-        let rightSeam = hole2(14.8, 5.0, 0.35, 4.0)
-        print("  诊断 左后纸 \(leftBack) 右后纸 \(rightBack) 左缝 \(leftSeam) 右缝 \(rightSeam)")
-        check("左侧露出后纸（实得 \(leftBack) px）", leftBack >= 20)
-        check("右侧露出后纸（实得 \(rightBack) px）", rightBack >= 20)
-        check("左侧有透明缝（实得 \(leftSeam) px）", leftSeam >= 4)
-        check("右侧有透明缝（实得 \(rightSeam) px）", rightSeam >= 4)
-
-        // ③ 顶部：后两张纸的顶边高过前纸，露出"还叠着"的那一截
-        let topBack = ink2(5.5, 14.8, 7.0, 0.8)
-        print("  诊断 顶部露出的一截 \(topBack) px")
-        check("顶部露出后纸的边（实得 \(topBack) px）", topBack >= 10)
-
-        // 存一份实拍用的位图，方便肉眼复核（不进断言）
         let dir = URL(fileURLWithPath: "shots/menubar", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for (rep, tag) in [(one, "1x"), (two, "2x"), (three, "3x")] {
-            if let data = rep.representation(using: .png, properties: [:]) {
-                try? data.write(to: dir.appendingPathComponent("live-\(tag).png"))
-            }
-        }
-        // 放大实拍：3x 位图按最近邻放大 8 倍，深/浅两底各一份（模板图会反色）
-        let zoom = 8, cellPx = 54 * zoom
-        let ZW = cellPx * 2 + 36, ZH = cellPx + 48
-        let zrep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: ZW, pixelsHigh: ZH,
-                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                    isPlanar: false, colorSpaceName: .deviceRGB,
-                                    bytesPerRow: 0, bitsPerPixel: 0)!
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: zrep)
-        let zc = NSGraphicsContext.current!.cgContext
-        zc.interpolationQuality = .none
-        for (i, dark) in [true, false].enumerated() {
-            let x = CGFloat(12 + i * (cellPx + 12))
-            zc.setFillColor(dark
-                ? NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1).cgColor
-                : NSColor(srgbRed: 0.93, green: 0.93, blue: 0.94, alpha: 1).cgColor)
-            zc.fill(NSRect(x: x, y: 12, width: CGFloat(cellPx), height: CGFloat(cellPx)))
-            // 白化/黑化：模板图只有 alpha，靠蒙版换色
-            let tinted = MenuBarIcon.bitmap(scale: 3) { _ in MenuBarIcon.drawGlyph(scale: 3) }
-            if let t = tinted, let cg = t.cgImage {
-                let shade = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 54, pixelsHigh: 54,
-                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                             isPlanar: false, colorSpaceName: .deviceRGB,
-                                             bytesPerRow: 0, bitsPerPixel: 0)!
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: shade)
-                let sc = NSGraphicsContext.current!.cgContext
-                sc.setFillColor((dark ? NSColor.white : NSColor.black).cgColor)
-                sc.fill(NSRect(x: 0, y: 0, width: 54, height: 54))
-                sc.setBlendMode(.destinationIn)
-                sc.draw(cg, in: NSRect(x: 0, y: 0, width: 54, height: 54))
-                NSGraphicsContext.restoreGraphicsState()
-                if let scg = shade.cgImage {
-                    zc.draw(scg, in: NSRect(x: x, y: 12, width: CGFloat(cellPx), height: CGFloat(cellPx)))
+        var blackMasks: [Int: [CGFloat]] = [:]
+        let images = [false, true].map { whiteInk -> NSImage in
+            let image = MenuBarIcon.statusImage(whiteInk: whiteInk)
+            print(whiteInk ? "深底白色" : "浅底黑色")
+            let override = UserDefaults.standard.double(forKey: "MenuBarIconDisplayScale")
+            let side = (1...2).contains(override) ? 18 * override : 18
+            check("18pt 画布与显示倍率", image.size == NSSize(width: side, height: side))
+            check("模板图", image.isTemplate)
+            check("无障碍描述", image.accessibilityDescription == "随手贴")
+            check("三档位图", image.representations.count == 3)
+            var reference: [CGFloat] = []
+            for scale in 1...3 {
+                let n = 18 * scale
+                let tag = "\(scale)x"
+                guard let rep = image.representations.first(where: {
+                    $0.pixelsWide == n && $0.pixelsHigh == n
+                }) as? NSBitmapImageRep else {
+                    check("\(tag) 缺失", false)
+                    continue
+                }
+                let metrics = MenuBarIcon.measure(rep, scale: CGFloat(scale))
+                let bounds = metrics.bbox
+                print("\(tag) 覆盖率 \(metrics.coverage)，范围 \(bounds)")
+                let range = scale == 1 ? 0.40...0.54 : 0.42...0.56
+                check("\(tag) 实心纸面覆盖率", range.contains(metrics.coverage))
+                check("\(tag) 尺寸与留白", bounds.width >= 15 && bounds.height >= 13.5 &&
+                      CGRect(x: 0.75, y: 0.75, width: 16.5, height: 16.5).contains(bounds) &&
+                      metrics.opaqueCorners == 0)
+
+                // 对每个 1pt 方格求平均透明度，统一比较 18×18，原点在左上。
+                var mask = [CGFloat](repeating: 0, count: 18 * 18)
+                for y in 0..<n {
+                    var row = ""
+                    for x in 0..<n {
+                        let alpha = rep.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                        mask[(y / scale) * 18 + x / scale] += alpha / CGFloat(scale * scale)
+                        if args.contains("--iconmap") { row += alpha > 0.5 ? "#" : (alpha > 0.1 ? "+" : ".") }
+                    }
+                    if !row.isEmpty { print(row) }
+                }
+                func ink(_ x: Int, _ y: Int) -> CGFloat { mask[y * 18 + x] }
+                check("\(tag) 左上两笔光芒", ink(2, 2) > 0.4 && ink(5, 2) > 0.4 && ink(4, 2) < 0.1)
+                check("\(tag) 斜图钉与透明缝", ink(12, 2) > 0.8 && ink(11, 4) > 0.7 && ink(12, 6) < 0.35)
+                check("\(tag) 双眼镂空", ink(6, 8) < 0.25 && ink(9, 8) < 0.3 && ink(8, 8) > 0.9)
+                check("\(tag) 微笑弧线", ink(5, 11) < 0.4 && ink(8, 12) < 0.35 &&
+                      ink(11, 10) < 0.4 && ink(8, 11) > 0.75 && ink(8, 14) > 0.9)
+                check("\(tag) 折角和切口", ink(13, 13) > 0.85 && ink(12, 13) < 0.35 && ink(15, 15) < 0.1)
+                if let light = blackMasks[scale] {
+                    // 白色版仅做笔宽补偿，核对镂空面积方向及改动上限。
+                    func loss(_ x: Range<Int>, _ y: Range<Int>) -> CGFloat {
+                        var delta: CGFloat = 0
+                        for row in y {
+                            for col in x { delta += light[row * 18 + col] - ink(col, row) }
+                        }
+                        return delta
+                    }
+                    check("\(tag) 双眼补偿", loss(5..<8, 7..<10) > 0.1 && loss(8..<11, 7..<10) > 0.1)
+                    check("\(tag) 嘴巴补偿", loss(4..<12, 10..<14) > 0.5)
+                    check("\(tag) 折角与图钉间隙", loss(12..<16, 11..<15) > 0.1 && loss(8..<15, 3..<7) > 0.1)
+                    check("\(tag) 明暗轮廓一致", zip(light, mask).allSatisfy { abs($0 - $1) < 0.25 })
+                } else if !whiteInk {
+                    blackMasks[scale] = mask
+                }
+                if reference.isEmpty {
+                    reference = mask
+                } else {
+                    let delta = zip(reference, mask).reduce(CGFloat.zero) { $0 + abs($1.0 - $1.1) }
+                    check("\(tag) 与 1x 同形", delta / CGFloat(mask.count) < 0.04)
+                }
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    guard let data = rep.representation(using: .png, properties: [:]) else {
+                        check("\(tag) PNG 编码", false)
+                        continue
+                    }
+                    try data.write(to: dir.appendingPathComponent("live-\(whiteInk ? "dark-" : "")\(tag).png"))
+                } catch {
+                    check("\(tag) 导出失败 \(error)", false)
                 }
             }
+            return image
         }
-        NSGraphicsContext.restoreGraphicsState()
-        if let data = zrep.representation(using: .png, properties: [:]) {
-            try? data.write(to: dir.appendingPathComponent("live-zoom.png"))
+        // 左到右为 1x、2x、3x，直接使用成品的 alpha 蒙版检查深浅底。
+        if let sheet = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 648, pixelsHigh: 432,
+                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                        isPlanar: false, colorSpaceName: .deviceRGB,
+                                        bytesPerRow: 0, bitsPerPixel: 0),
+           let ctx = NSGraphicsContext(bitmapImageRep: sheet)?.cgContext {
+            ctx.interpolationQuality = .none
+            for (row, image) in images.reversed().enumerated() {
+                for rep in image.representations {
+                    guard let mask = (rep as? NSBitmapImageRep)?.cgImage else {
+                        check("读取倍率蒙版", false)
+                        continue
+                    }
+                    let rect = CGRect(x: (mask.width / 18 - 1) * 216, y: row * 216, width: 216, height: 216)
+                    ctx.saveGState()
+                    ctx.setFillColor(gray: row == 0 ? 0.15 : 0.95, alpha: 1)
+                    ctx.fill(rect)
+                    ctx.clip(to: rect, mask: mask)
+                    ctx.setFillColor(gray: row == 0 ? 1 : 0, alpha: 1)
+                    ctx.fill(rect)
+                    ctx.restoreGState()
+                }
+            }
+            do {
+                guard let png = sheet.representation(using: .png, properties: [:]) else {
+                    print("✗ 倍率对照图编码失败")
+                    exit(1)
+                }
+                try png.write(to: dir.appendingPathComponent("live-zoom.png"))
+            } catch {
+                check("导出倍率对照图失败 \(error)", false)
+            }
+        } else {
+            check("创建倍率对照图", false)
         }
-
         print(failures == 0 ? "menubaricon 全部通过" : "menubaricon \(failures) 项失败")
         exit(failures == 0 ? 0 : 1)
-    }
-}
-
-// 诊断：三张纸的叠放几何对照（挑几何用，不进断言）
-if args.contains("--mbgeom") {
-    MainActor.assumeIsolated {
-        _ = NSApplication.shared
-        struct V { var name: String; var s: CGFloat; var dx: CGFloat; var dy: CGFloat
-                   var rot: CGFloat; var gap: CGFloat }
-        let vs: [V] = [
-            V(name: "T1 585/135/170 r9.5", s: 585, dx: 135, dy: 170, rot: 9.5, gap: 0.85),
-            V(name: "T2 585/130/175 r10", s: 585, dx: 130, dy: 175, rot: 10, gap: 0.85),
-            V(name: "T3 570/140/172 r10", s: 570, dx: 140, dy: 172, rot: 10, gap: 0.85),
-            V(name: "T4 600/130/175 r9", s: 600, dx: 130, dy: 175, rot: 9, gap: 0.85),
-            V(name: "T5 560/142/175 r10.5", s: 560, dx: 142, dy: 175, rot: 10.5, gap: 0.85),
-            V(name: "T6 540/145/178 r11", s: 540, dx: 145, dy: 178, rot: 11, gap: 0.85)
-        ]
-        let cell = 54 * 6                     // 3x 位图放大 6 倍 = 324
-        let colW = cell + 16
-        let W = vs.count * colW + 16
-        let H = cell + 30 + 160 + 24
-        let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: W, pixelsHigh: H,
-                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                   isPlanar: false, colorSpaceName: .deviceRGB,
-                                   bytesPerRow: 0, bitsPerPixel: 0)!
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
-        let ctx = NSGraphicsContext.current!.cgContext
-        ctx.setFillColor(NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1).cgColor)
-        ctx.fill(NSRect(x: 0, y: 0, width: W, height: H))
-        ctx.interpolationQuality = .none
-
-        for (i, v) in vs.enumerated() {
-            let x = CGFloat(8 + i * colW)
-            let L = MenuBarIcon.card(side: v.s, rot: v.rot, x: -v.dx, y: -v.dy, cornerRatio: 0.088)
-            let R = MenuBarIcon.card(side: v.s, rot: -v.rot + 1, x: v.dx, y: -v.dy + 12, cornerRatio: 0.088)
-            func render(_ scale: CGFloat, px: Int) -> NSBitmapImageRep? {
-                MenuBarIcon.bitmap(scale: scale, drawing: { _ in
-                    MenuBarIcon.drawGlyph(left: L, right: R, front: MenuBarIcon.frontCard,
-                                          gap: v.gap, contentHint: scale < 1.5 ? 1.5 : 1)
-                })
-            }
-            // 白化（模板图只有 alpha）
-            func white(_ rep: NSBitmapImageRep?) -> CGImage? {
-                guard let rep, let cg = rep.cgImage else { return nil }
-                let n = rep.pixelsWide
-                let shade = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n,
-                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                             isPlanar: false, colorSpaceName: .deviceRGB,
-                                             bytesPerRow: 0, bitsPerPixel: 0)!
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: shade)
-                let sc = NSGraphicsContext.current!.cgContext
-                sc.setFillColor(NSColor.white.cgColor)
-                sc.fill(NSRect(x: 0, y: 0, width: n, height: n))
-                sc.setBlendMode(.destinationIn)
-                sc.draw(cg, in: NSRect(x: 0, y: 0, width: n, height: n))
-                NSGraphicsContext.restoreGraphicsState()
-                return shade.cgImage
-            }
-            let big = render(3, px: 54)
-            if let m = big.map({ MenuBarIcon.measure($0, scale: 3) }) {
-                print(String(format: "%-26@ cover %.1f%%  bbox x %.2f…%.2f  y %.2f…%.2f",
-                             v.name as NSString, m.coverage * 100,
-                             m.bbox.minX, m.bbox.maxX, m.bbox.minY, m.bbox.maxY))
-            }
-            ctx.setFillColor(NSColor(srgbRed: 0.16, green: 0.16, blue: 0.17, alpha: 1).cgColor)
-            ctx.fill(NSRect(x: x, y: CGFloat(H) - CGFloat(cell) - 8, width: CGFloat(cell), height: CGFloat(cell)))
-            if let cg = white(big) {
-                ctx.draw(cg, in: NSRect(x: x, y: CGFloat(H) - CGFloat(cell) - 8,
-                                        width: CGFloat(cell), height: CGFloat(cell)))
-            }
-            // 下面两格：36px 放大 4 倍、18px 放大 8 倍
-            let rowY = CGFloat(H) - CGFloat(cell) - 8 - 150
-            for (k, (scale, zoom)) in [(CGFloat(2), 4), (1, 8)].enumerated() {
-                let px = 36 * zoom / 2
-                let gx = x + CGFloat(k) * (CGFloat(px) + 8)
-                ctx.setFillColor(NSColor(srgbRed: 0.19, green: 0.19, blue: 0.20, alpha: 1).cgColor)
-                ctx.fill(NSRect(x: gx, y: rowY, width: CGFloat(px), height: CGFloat(px)))
-                if let cg = white(render(scale, px: 0)) {
-                    ctx.draw(cg, in: NSRect(x: gx, y: rowY, width: CGFloat(px), height: CGFloat(px)))
-                }
-            }
-            (v.name as NSString).draw(at: NSPoint(x: x, y: CGFloat(H) - CGFloat(cell) - 26),
-                                      withAttributes: [.font: NSFont.systemFont(ofSize: 10),
-                                                       .foregroundColor: NSColor(white: 0.62, alpha: 1)])
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        try? out.representation(using: .png, properties: [:])?
-            .write(to: URL(fileURLWithPath: "/tmp/mbgeom.png"))
-        print("wrote /tmp/mbgeom.png \(W)x\(H)")
-        exit(0)
     }
 }
 
