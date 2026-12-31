@@ -1,4 +1,4 @@
-name: Sign verified 0.3.28 candidate
+name: Build and sign StickySide 0.3.28 on Intel
 on:
   push:
     branches: [codex/sign-stickyside-0.3.28]
@@ -7,41 +7,62 @@ permissions:
   contents: read
 
 jobs:
-  sign:
+  package:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 8cf32440977a89101f9e3d9c019a88d2f4a97269
           persist-credentials: false
-      - name: Download and verify the reviewed candidate and Sparkle tools
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Build and test on the runner
+        run: |
+          bash build.sh
+          BIN=StickySide.app/Contents/MacOS/StickySide
+          for flag in --selftest --locktest --copytest --menubaricon --menutest --hotkeys --cursortest --imagetest --edgevisibilitytest --desktoptest --desktoptest-spike; do
+            "$BIN" "$flag"
+          done
+      - name: Build Apple Silicon package and verify its architecture
         run: |
           set -euo pipefail
-          mkdir -p candidate
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/978880493" > candidate/StickySide-0.3.28.dmg
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/978880495" > candidate/StickySide-0.3.28.zip
-          cd candidate
-          printf '%s\n' \
-            '87845d04885ecebe6a987c805a8ce08d475bdecc75fa199bbde7b8bf7664075f  StickySide-0.3.28.dmg' \
-            '697f34e1d3bdcc84b317aee54e2288974da8767db4672d7f25bf599dd7869eff  StickySide-0.3.28.zip' | shasum -a 256 -c -
-          hdiutil verify StickySide-0.3.28.dmg
-          ditto -x -k StickySide-0.3.28.zip .
+          function swift() {
+            if [[ "$1" == build ]]; then
+              shift
+              command swift build --arch arm64 --scratch-path .build-arm "$@"
+            else
+              command swift "$@"
+            fi
+          }
+          export -f swift
+          mv .build .build-intel
+          ln -s .build-arm .build
+          bash build.sh
+          test "$(lipo -archs StickySide.app/Contents/MacOS/StickySide)" = arm64
           codesign --verify --deep --strict StickySide.app
-          test "$(plutil -extract BuildSHA raw StickySide.app/Contents/Info.plist)" = aeb5a40
+          STAGE="$(mktemp -d)"
+          ditto StickySide.app "$STAGE/StickySide.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname 随手贴 -srcfolder "$STAGE" -format UDZO StickySide-0.3.28.dmg
+          hdiutil verify StickySide-0.3.28.dmg
+          ditto -c -k --keepParent StickySide.app StickySide-0.3.28.zip
+      - name: Download and validate Sparkle tools
+        run: |
+          set -euo pipefail
           curl --fail --silent --show-error --location --retry 3 -o sparkle.tar.xz https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
           echo '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  sparkle.tar.xz' | shasum -a 256 -c -
           mkdir sparkle
           tar -xJf sparkle.tar.xz -C sparkle
-          bash ../tools/test-sparkle-signing.sh sparkle/bin/sign_update
-      - name: Sign the verified candidate
+          bash tools/test-sparkle-signing.sh sparkle/bin/sign_update
+      - name: Sign candidate
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          bash tools/sign-sparkle-update.sh candidate/sparkle/bin/sign_update \
-            candidate/StickySide.app/Contents/Info.plist candidate/StickySide-0.3.28.dmg candidate/appcast.xml
+          bash tools/sign-sparkle-update.sh sparkle/bin/sign_update \
+            StickySide.app/Contents/Info.plist StickySide-0.3.28.dmg appcast.xml
       - uses: actions/upload-artifact@v4
         with:
-          name: stickyside-0.3.28-appcast
-          path: candidate/appcast.xml
+          name: stickyside-0.3.28-apple-silicon
+          path: |
+            StickySide-0.3.28.dmg
+            StickySide-0.3.28.zip
+            appcast.xml
           if-no-files-found: error
