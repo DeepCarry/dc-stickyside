@@ -1,0 +1,46 @@
+name: Sign verified 0.3.28 candidate
+on:
+  push:
+    branches: [codex/sign-stickyside-0.3.28]
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download and verify the reviewed candidate and Sparkle tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          gh release download v0.3.28 -R "$GITHUB_REPOSITORY" -p 'StickySide-0.3.28.*' -D candidate
+          cd candidate
+          printf '%s\n' \
+            '87845d04885ecebe6a987c805a8ce08d475bdecc75fa199bbde7b8bf7664075f  StickySide-0.3.28.dmg' \
+            '697f34e1d3bdcc84b317aee54e2288974da8767db4672d7f25bf599dd7869eff  StickySide-0.3.28.zip' | shasum -a 256 -c -
+          hdiutil verify StickySide-0.3.28.dmg
+          ditto -x -k StickySide-0.3.28.zip .
+          codesign --verify --deep --strict StickySide.app
+          test "$(plutil -extract BuildSHA raw StickySide.app/Contents/Info.plist)" = aeb5a40
+          curl --fail --silent --show-error --location --retry 3 -o sparkle.tar.xz https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+          echo '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27  sparkle.tar.xz' | shasum -a 256 -c -
+          mkdir sparkle
+          tar -xJf sparkle.tar.xz -C sparkle
+          bash ../tools/test-sparkle-signing.sh sparkle/bin/sign_update
+      - name: Sign the verified candidate
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          bash tools/sign-sparkle-update.sh candidate/sparkle/bin/sign_update \
+            candidate/StickySide.app/Contents/Info.plist candidate/StickySide-0.3.28.dmg candidate/appcast.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stickyside-0.3.28-appcast
+          path: candidate/appcast.xml
+          if-no-files-found: error
