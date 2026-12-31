@@ -395,10 +395,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 菜单栏常驻入口：既是无刘海设备的降级方案，也是快捷键没记住时的兜底
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        // 用一张**单色轮廓**模板图，形状跟 Dock 图标同源（一叠便签 + 勾选）：
-        // 菜单栏是唯一常驻的品牌露出，形状必须对得上，但又不能彩色——
-        // 身边所有菜单栏图标都是单色的，彩色在那排里非常跳。
-        // MenuBarIcon.make() 内部已经设了 isTemplate = true，交给系统按明暗自动反色。
         item.button?.image = MenuBarIcon.statusImage()
         item.menu = Self.makeStatusMenu(target: self)
         statusItem = item

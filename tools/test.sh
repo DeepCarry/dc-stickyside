@@ -27,7 +27,7 @@ echo "── 刘海入口几何"
 "$BIN" --notchtest /tmp/notch-preview.png
 
 echo
-echo "── 菜单栏图标（三张便签实心版 / 内部镂空 / 模板图 / 1x2x3x）"
+echo "── 菜单栏图标（图钉笑脸折角 / 内部镂空 / 模板图 / 1x2x3x）"
 "$BIN" --menubaricon
 
 echo
