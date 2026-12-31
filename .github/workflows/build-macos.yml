@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15 # Apple Silicon runner，自带 Xcode / Swift 工具链
+    runs-on: macos-26 # Apple Silicon runner，自带 Xcode / Swift 工具链
     # 提交信息带 [skip ci] 时跳过构建（与 snapshots job 同款条件）。
     if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
     steps:
@@ -113,7 +113,7 @@ jobs:
           if-no-files-found: error
 
   snapshots:
-    runs-on: macos-15
+    runs-on: macos-26
     if: ${{ github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip ci]') }}
     steps:
       - name: Checkout
