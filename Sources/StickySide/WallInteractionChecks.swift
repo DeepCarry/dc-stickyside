@@ -306,9 +306,10 @@ enum WallInteractionChecks {
         pump(0.5)
         tap(.cardTrigger)
         if let panel = popup("card") {
-            check(panel.contentView?.bounds.width == 220 && w.attachedSheet == nil, "更多操作不打开详情")
+            check(panel.isVisible && w.attachedSheet == nil, "更多操作不打开详情")
+            let originalHeight = panel.frame.height
             click(panel, 82, 177)
-            check(shot(panel, "menu-move.png") > 0, "移动到墙子菜单")
+            check(panel.isVisible && panel.frame.height != originalHeight && shot(panel, "menu-move.png") > 0, "移动到墙子菜单")
             key(panel, 53, "\u{1b}")
             check(panel.isVisible, "返回卡片菜单")
             key(panel, 53, "\u{1b}")
@@ -489,10 +490,14 @@ enum WallInteractionChecks {
                 shot(w, "browse-large.png")
                 check(WallFrames.frames[.topArea]!.height <= 56, "放大全屏仍为单行")
                 if w.frame.width < 1180 {
+                    // AppKit 弹窗的外边距随 SDK 变化，用新出现的窗口和实际筛选结果判断。
+                    let existing = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
                     tap(.filters)
-                    if let panel = NSApp.windows.first(where: { $0.isVisible && $0 != w && $0.contentView?.bounds.width == 220 }) {
+                    if let panel = NSApp.windows.first(where: {
+                        $0.isVisible && !existing.contains($0.windowNumber) && $0.frame.width > 150
+                    }) {
                         check(shot(panel, "browse-types.png") > 0, "展开类型选择")
-                        click(panel, 70, 62)
+                        click(panel, 70, 70)
                         check(store.contentFilter == .text && !panel.isVisible, "收窄后仍可筛选")
                     } else { check(false, "类型选择未展开") }
                 }
