@@ -41,6 +41,13 @@ enum VaultManager {
     /// adoptRoot 绝不碰它（见设计 §2.3 的写盘顺序，那是丢数据的坑）。
     static var currentRoot: URL?
 
+    // 原子新建，不合并同名目录、旧存档或符号链接。
+    static func createLocalVault(in base: URL) throws -> URL {
+        let url = base.appendingPathComponent("StickySide", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        return url
+    }
+
     /// 校验一个目录能不能当仓库：有 store.json，或是「空文件夹」。
     /// 「空」指没有非隐藏文件（`.DS_Store` 之类以 `.` 开头的文件不算——
     /// Finder 建的文件夹打开过就有它，按字面判空会把正常空文件夹拒掉）。

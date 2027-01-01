@@ -62,14 +62,14 @@ struct NoteBody: View {
     /// 首个文字段的首行是标题（17 semibold），其余正文 14.5；后续文字段全是正文。
     /// 用 Text 拼接混排，仍是一个 Text，lineLimit/lineSpacing 照常生效。
     private func titleBodyText(_ s: String, isFirst: Bool) -> Text {
-        guard isFirst else { return Text(s).font(.ui(14.5 * fontScale, scaled: false)) }
+        guard isFirst else { return Text(s).font(.ui(T.bodySize * fontScale, scaled: false)) }
         let lines = s.components(separatedBy: "\n")
         guard let first = lines.first, !first.isEmpty else {
-            return Text(s).font(.ui(14.5 * fontScale, scaled: false))
+            return Text(s).font(.ui(T.bodySize * fontScale, scaled: false))
         }
         let rest = lines.dropFirst().joined(separator: "\n")
         var t = Text(first).font(.ui(17 * fontScale, .semibold, scaled: false))
-        if !rest.isEmpty { t = t + Text("\n" + rest).font(.ui(14.5 * fontScale, scaled: false)) }
+        if !rest.isEmpty { t = t + Text("\n" + rest).font(.ui(T.bodySize * fontScale, scaled: false)) }
         return t
     }
 
@@ -130,7 +130,7 @@ struct CheckRow: View {
             HStack(alignment: .top, spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .strokeBorder(item.done ? paper.ink.opacity(0.75) : paper.ink.opacity(0.35), lineWidth: 1.3)
+                        .strokeBorder(item.done ? paper.ink.opacity(0.75) : paper.ink.opacity(T.paperHintAlpha), lineWidth: 1.3)
                         .frame(width: 13, height: 13)
                     if item.done {
                         Image(systemName: "checkmark")
@@ -142,8 +142,8 @@ struct CheckRow: View {
 
                 Text(item.text)
                     .font(.ui(14 * scale, scaled: false))
-                    .foregroundStyle(paper.ink.opacity(item.done ? 0.42 : 1))
-                    .strikethrough(item.done, color: paper.ink.opacity(0.4))
+                    .foregroundStyle(paper.ink.opacity(item.done ? T.paperHintAlpha : 1))
+                    .strikethrough(item.done, color: paper.ink.opacity(T.paperHintAlpha))
                     .lineSpacing(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -197,8 +197,6 @@ struct NoteCard: View {
     var canDesktopPin: Bool = true
 
     @StateObject private var hover = UIBox(false)
-    /// 指针停在「⋯」上时不触发卡片的单击（否则点菜单会连带打开详情页）
-    @StateObject private var menuHover = UIBox(false)
     /// 落下动画跑完的标记：只在挂载那一刻动画一次，滚动回来不重播。
     @State private var appeared = false
     /// 键盘焦点是否在「⋯」菜单上（P2-14）：Tab 到它时也要显形，不然键盘用户永远看不到它。
@@ -279,6 +277,11 @@ struct NoteCard: View {
                 .blendMode(.overlay)
         )
         .overlay(alignment: .topTrailing) { pinOverlay }
+        // 正文手势只挂在按钮下方，触控板或键盘触发时也不依赖上一次悬停。
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if note.isLocked { onUnlock() } else { onOpen() }
+        }
         .overlay(alignment: .topTrailing) { cornerCluster }
         .offset(y: (isNew && !appeared) ? -16 : (hovering ? -1.5 : 0))
         // 旋转轴钉在顶边：卡片像从顶部钉子处垂下来摆，而不是绕中心转。
@@ -295,11 +298,6 @@ struct NoteCard: View {
             return NoteDragPayload.provider(for: note.id)
         }
         .handCursor()
-        .onTapGesture {
-            guard !menuHover.value else { return }
-            // 锁着的便签点一下就是「解锁」，不是打开一个空的详情页
-            if note.isLocked { onUnlock() } else { onOpen() }
-        }
         .contextMenu { actions }
         .onAppear {
             if isNew && !RenderFlags.snapshot && !neat {
@@ -335,7 +333,7 @@ struct NoteCard: View {
         HStack(spacing: 10) {
             Image(systemName: typeSymbol)
                 .font(.icon(12, .semibold))
-                .foregroundStyle(note.paper.ink.opacity(0.6))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(firstLine)
@@ -345,7 +343,7 @@ struct NoteCard: View {
                 if !note.tag.isEmpty {
                     Text(note.tag)
                         .font(.ui(T.metaSize))
-                        .foregroundStyle(note.paper.ink.opacity(0.5))
+                        .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
                 }
             }
             Spacer(minLength: 8)
@@ -353,12 +351,12 @@ struct NoteCard: View {
                 let p = note.checklistProgress
                 Text("\(p.done)/\(p.total)")
                     .font(.ui(T.metaSize))
-                    .foregroundStyle(note.paper.ink.opacity(0.5))
+                    .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
             if note.isPinned {
                 Image(systemName: "arrowtriangle.up.fill")
                     .font(.icon(7))
-                    .foregroundStyle(note.paper.ink.opacity(0.45))
+                    .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
             if note.favorite {
                 Image(systemName: "star.fill")
@@ -367,7 +365,7 @@ struct NoteCard: View {
             }
             timeStamp
                 .font(.ui(T.metaSize))
-                .foregroundStyle(note.paper.ink.opacity(0.45))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -396,17 +394,17 @@ struct NoteCard: View {
             // 类型一眼认出：文字 / 清单 / 图片 / 锁定。v8 富卡片。
             Image(systemName: typeSymbol)
                 .font(.icon(10, .semibold))
-                .foregroundStyle(note.paper.ink.opacity(0.55))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             if !note.tag.isEmpty {
                 HStack(spacing: 4) {
                     Circle().fill(note.paper.ink.opacity(0.28)).frame(width: 4, height: 4)
                     Text(note.tag).font(.ui(T.captionSize, .medium))
                 }
-                .foregroundStyle(note.paper.ink.opacity(0.55))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 13)
+        .frame(minHeight: 16)
         .padding(.bottom, 8)
     }
 
@@ -442,13 +440,13 @@ struct NoteCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("这里有一段被锁住的内容")
                 .font(.ui(15))
-                .foregroundStyle(note.paper.ink.opacity(0.55))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
                 .blur(radius: 3.2)
             HStack(spacing: 5) {
                 Image(systemName: "lock.fill").font(.icon(9))
                 Text("已锁定 · 点击解锁").font(.ui(T.auxSize, .medium))
             }
-            .foregroundStyle(note.paper.ink.opacity(hovering ? 0.85 : 0.6))
+            .foregroundStyle(note.paper.ink.opacity(hovering ? 1 : T.paperHintAlpha))
             .padding(.vertical, 4)
             .padding(.horizontal, 9)
             .background(Capsule().fill(note.paper.ink.opacity(hovering ? 0.13 : 0.08)))
@@ -474,20 +472,20 @@ struct NoteCard: View {
         HStack(spacing: 8) {
             timeStamp
                 .font(.ui(T.captionSize))
-                .foregroundStyle(note.paper.ink.opacity(0.34))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
 
             Spacer(minLength: 0)
             if showCheckCount, note.isChecklist {
                 let p = note.checklistProgress
                 Text("\(p.done)/\(p.total)")
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(note.paper.ink.opacity(0.34))
+                    .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
         }
         .padding(.top, 10)
     }
 
-    /// 右上角：收藏星常驻 + 桌面图钉常驻 + 悬停「⋯」。图钉钉在角外（pinOverlay），四者不重叠。
+    /// 右上角：收藏星常驻 + 桌面图钉常驻 + 更多操作「⋯」。图钉钉在角外（pinOverlay），四者不重叠。
     /// 桌面图钉与「⋯」不一样：它是设计 §5 审评 1 要求的第一入口，常驻可见，
     /// 锁定的便签也看得见（置灰 + 原因），所以不进 menuButton 的悬停门。
     private var cornerCluster: some View {
@@ -513,7 +511,7 @@ struct NoteCard: View {
             Image(systemName: isDesktopPinned ? "pin.fill" : "pin")
                 .font(.icon(11, .semibold))
                 .foregroundStyle(note.paper.ink.opacity(isDesktopPinned ? 0.85 : 0.58))
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 24)
                 .background(Circle().fill(note.paper.ink.opacity(isDesktopPinned ? 0.16 : 0.085)))
                 .contentShape(Circle())
         }
@@ -532,7 +530,7 @@ struct NoteCard: View {
         return "钉到桌面"
     }
 
-    /// 悬停才出现的「⋯」。一个入口装下所有操作，比在卡片角上排三四个图标更稳：
+    /// 悬停时强化的「⋯」。一个入口装下所有操作，比在卡片角上排三四个图标更稳：
     /// 便签高度不固定，图标一多就容易压到正文，也会把「纸」的感觉破坏掉。
     @ViewBuilder
     private var menuButton: some View {
@@ -542,12 +540,11 @@ struct NoteCard: View {
         } else {
             // 常驻渲染 + opacity 显隐：按钮一直在视图树里，键盘 Tab 才到得了它；
             // overlay 不占布局，常驻不顶走星标、不改变卡片布局，视觉与现版一致。
-            Menu { actions } label: { menuLabel }
-                .menuStyle(.borderlessButton).handCursor()
-                .menuIndicator(.hidden)
+            PaperMenu(items: cardItems) { menuLabel }
                 .fixedSize()
+                .measureWall(.cardTrigger)
                 .focused($menuFocused)
-                .opacity(hovering || menuFocused ? 1 : 0)
+                .opacity(hovering || menuFocused ? 1 : 0.65)
                 .accessibilityLabel("更多操作")
         }
     }
@@ -555,53 +552,61 @@ struct NoteCard: View {
     private var menuLabel: some View {
         Image(systemName: "ellipsis")
             .font(.icon(11, .semibold))
-            .foregroundStyle(note.paper.ink.opacity(0.58))
-            .frame(width: 22, height: 22)
+            .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
+            .frame(width: 24, height: 24)
             .background(Circle().fill(note.paper.ink.opacity(0.085)))
             .contentShape(Circle())
             .padding(9)
-            .onHover { menuHover.value = $0 }
             .help("更多操作")
     }
 
-    /// 悬停菜单与右键菜单共用同一份定义：两处内容一旦分叉，用户点右键会发现少了功能
-    @ViewBuilder
-    private var actions: some View {
-        Button("打开", action: onOpen)
-        Button(note.isPinned ? "取消置顶" : "置顶", action: onPin)
-        // 第二入口：与卡片常驻图钉同一动作、同一置灰规则（设计 §5 审评 1）。
-        // 图钉按钮是第一入口，菜单这项只是给习惯右键的人留的。
-        Button(isDesktopPinned ? "从桌面取下" : "钉到桌面", action: onToggleDesktopPin)
-            .disabled(!canDesktopPin && !isDesktopPinned)
-        Button(note.favorite ? "取消收藏" : "收藏", action: onFavorite)
+    // 两个入口共用动作与权限，只有右键保留系统菜单。
+    private var cardItems: [PaperItem] {
+        var result = [
+            PaperItem(title: "打开", icon: "arrow.up.right.square", action: onOpen),
+            PaperItem(title: note.isPinned ? "取消置顶" : "置顶", icon: "pin", action: onPin),
+            PaperItem(title: isDesktopPinned ? "从桌面取下" : "钉到桌面", icon: "macwindow",
+                      disabled: !canDesktopPin && !isDesktopPinned, action: onToggleDesktopPin),
+            PaperItem(title: note.favorite ? "取消收藏" : "收藏", icon: "star", action: onFavorite)
+        ]
         if walls.count > 1 {
-            Menu("移动到墙") {
-                ForEach(walls) { w in
-                    Button(w.name) { onMoveToWall(w.id) }
-                        .disabled(w.id == note.wallID)
+            result.append(PaperItem(title: "移动到墙", icon: "folder", children: walls.map { wall in
+                PaperItem(title: wall.name, icon: "folder", checked: wall.id == note.wallID,
+                          disabled: wall.id == note.wallID) { onMoveToWall(wall.id) }
+            }))
+        }
+        if note.isLocked {
+            result.append(PaperItem(title: "解锁…", icon: "lock.open", divider: true, action: onUnlock))
+            result.append(PaperItem(title: "取消锁定…", icon: "lock.slash", action: onRemoveLock))
+        } else {
+            if isTemporarilyUnlocked {
+                result.append(PaperItem(title: "取消锁定", icon: "lock.slash", divider: true, action: onRemoveLock))
+            }
+            if note.hasContent {
+                result.append(PaperItem(title: "锁定…", icon: "lock", disabled: !canLock,
+                                        divider: !isTemporarilyUnlocked, action: onLock))
+            }
+        }
+        result.append(PaperItem(title: "复制便签", icon: "doc.on.doc", disabled: note.isLocked || !note.hasContent) {
+            let r = NoteCopy.copy(note)
+            if r != .nothing { ToastCenter.shared.show(r.toast) }
+        })
+        result.append(PaperItem(title: "删除", icon: "trash", divider: true, destructive: true, action: onDelete))
+        return result
+    }
+
+    private var actions: some View {
+        ForEach(Array(cardItems.enumerated()), id: \.offset) { _, item in
+            if item.divider { Divider() }
+            if item.children.isEmpty {
+                Button(item.title, role: item.destructive ? .destructive : nil, action: item.action).disabled(item.disabled)
+            } else {
+                Menu(item.title) {
+                    ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in
+                        Button(child.title, action: child.action).disabled(child.disabled)
+                    }
                 }
             }
         }
-        Divider()
-        if note.isLocked {
-            Button("解锁…", action: onUnlock)
-            Button("取消锁定…", action: onRemoveLock)   // 永不置灰：不可用时点按给原因（C12）
-        } else if isTemporarilyUnlocked {
-            // 已临时解锁：不用再验身份，直接永久解锁
-            Button("取消锁定", action: onRemoveLock)
-            if note.hasContent {
-                Button("锁定…", action: onLock).disabled(!canLock)
-            }
-        } else if note.hasContent {
-            Button("锁定…", action: onLock).disabled(!canLock)
-        }
-        Button("复制便签") {
-            let r = NoteCopy.copy(note)
-            if r != .nothing { ToastCenter.shared.show(r.toast) }
-        }
-            .disabled(note.isLocked || !note.hasContent)
-        Divider()
-        Button("删除", role: .destructive, action: onDelete)
     }
-
 }

@@ -23,8 +23,7 @@ struct SidebarView: View {
                 brandHeader
                 Divider().overlay(T.line)
                 navSection
-                categoriesSection
-                Spacer(minLength: 0)
+                ScrollView(.vertical, showsIndicators: false) { categoriesSection }
                 footerSection
             }
             .padding(.horizontal, 12)
@@ -40,9 +39,7 @@ struct SidebarView: View {
 
     // MARK: 品牌头
 
-    /// 品牌图标：尺寸在容器层级锁死——28×28，圆角 6。
-    /// AppIcon 的固有尺寸约 128pt，裸 `.resizable().frame(28)` 压不住它，
-    /// 所以这里补 `.aspectRatio(.fit)`，让图标按拟合方式吃满 28×28 的框。
+    /// 使用 button 菜单样式保留自定义标签。原生 borderlessButton 会取 128pt 原图。
     private var brandIcon: some View {
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
@@ -54,37 +51,40 @@ struct SidebarView: View {
     /// 整个品牌头是一个真实菜单：切墙 + 新建墙。⌄ 不是装饰——
     /// 只有一个工作区还挂个切换箭头，那就是假控件（v7 的教训）。
     private var brandHeader: some View {
-        Menu {
-            ForEach(orderedWalls) { wall in
-                Button(wall.name) { selectWall(wall.id) }
+        PaperMenu(items: [
+            PaperItem(title: "全部便签", icon: "square.grid.2x2",
+                      checked: store.smartView == nil && store.selectedWallID == nil) { selectWall(nil) }
+        ] + orderedWalls.map { wall in
+            PaperItem(title: wall.name, icon: "folder", checked: store.smartView == nil && store.selectedWallID == wall.id) {
+                selectWall(wall.id)
             }
-            Divider()
-            Button("新建一面墙…") {
+        } + [
+            PaperItem(title: "新建一面墙…", icon: "plus", divider: true) {
                 ui.wallNameDraft = ""
                 ui.wallDialog = .create
             }
-        } label: {
+        ]) {
             HStack(spacing: 10) {
                 brandIcon
                 VStack(alignment: .leading, spacing: 1) {
                     Text("随手贴")
-                        .font(.ui(14.5, .bold))
+                        .font(.ui(14, .semibold))
                         .foregroundStyle(T.text)
                     Text("StickySide")
                         .font(.ui(T.captionSize, .medium))
-                        .foregroundStyle(T.textFaint)
+                        .foregroundStyle(T.textDim)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.icon(10, .semibold))
-                    .foregroundStyle(T.textFaint)
+                    .foregroundStyle(T.textDim)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .accessibilityLabel("切换便签墙")
+        .measureWall(.brand)
         .padding(.bottom, 12)
     }
 
@@ -123,13 +123,13 @@ struct SidebarView: View {
                     .foregroundStyle(selected ? T.text : T.textDim)
                     .frame(width: 18)
                 Text(title)
-                    .font(.ui(13.5, selected ? .semibold : .regular))
+                    .font(.ui(T.auxSize, selected ? .semibold : .regular))
                     .foregroundStyle(selected ? T.text : T.textDim)
                 Spacer(minLength: 0)
                 if let count {
                     Text("\(count)")
                         .font(.ui(T.auxSize))
-                        .foregroundStyle(T.textFaint)
+                        .foregroundStyle(T.textDim)
                 }
             }
             .padding(.horizontal, 9)
@@ -152,7 +152,7 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("分类")
                 .font(.ui(T.metaSize, .bold))
-                .foregroundStyle(T.textFaint)
+                .foregroundStyle(T.textDim)
                 .padding(.horizontal, 9)
                 .padding(.top, 14)
                 .padding(.bottom, 4)
@@ -166,11 +166,11 @@ struct SidebarView: View {
                 HStack(spacing: 9) {
                     Image(systemName: "plus")
                         .font(.icon(11, .medium))
-                        .foregroundStyle(T.textFaint)
+                        .foregroundStyle(T.textDim)
                         .frame(width: 18)
                     Text("新建分类")
-                        .font(.ui(13.5))
-                        .foregroundStyle(T.textFaint)
+                        .font(.ui(T.auxSize))
+                        .foregroundStyle(T.textDim)
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
@@ -193,12 +193,13 @@ struct SidebarView: View {
                     .overlay(Circle().strokeBorder(T.line, lineWidth: 0.8))
                     .frame(width: 18)
                 Text(wall.name)
-                    .font(.ui(13.5, selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .font(.ui(T.auxSize, selected ? .semibold : .regular))
                     .foregroundStyle(selected ? T.text : T.textDim)
                 Spacer(minLength: 0)
                 Text("\(store.count(for: wall.id))")
                     .font(.ui(T.auxSize))
-                    .foregroundStyle(T.textFaint)
+                    .foregroundStyle(T.textDim)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
@@ -256,7 +257,7 @@ struct SidebarView: View {
                         .foregroundStyle(T.textDim)
                         .frame(width: 18)
                     Text("设置")
-                        .font(.ui(13.5))
+                        .font(.ui(T.auxSize))
                         .foregroundStyle(T.textDim)
                 }
                 .padding(.horizontal, 9)

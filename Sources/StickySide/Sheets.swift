@@ -111,7 +111,7 @@ struct NoteDetailSheet: View {
                 lockedBody
             } else {
                 if !liveSave { topBar }
-                if draft.isChecklist { editToggleRow }
+                if liveSave && draft.isChecklist { editToggleRow }
                 editor
                 if let img = draft.image, let ns = ThumbCache.shared.full(img) {
                     imageBlock(ns, maxHeight: imageHeight)
@@ -146,7 +146,7 @@ struct NoteDetailSheet: View {
         VStack(spacing: 14) {
             Image(systemName: "lock.fill")
                 .font(.system(size: 19, weight: .light))
-                .foregroundStyle(draft.paper.ink.opacity(0.5))
+                .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                 .frame(width: 48, height: 48)
                 .background(Circle().fill(draft.paper.ink.opacity(0.07)))
 
@@ -160,7 +160,7 @@ struct NoteDetailSheet: View {
                         ? "内容以密文保存在本机，解锁需要 \(store.authenticator.kind.title)。"
                         : "这台 Mac 上无法验证身份（没有 Touch ID，也没设登录密码），暂时打不开。"))
                     .font(.ui(T.auxSize))
-                    .foregroundStyle(draft.paper.ink.opacity(0.45))
+                    .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -171,14 +171,14 @@ struct NoteDetailSheet: View {
             // 0.3.23：锁着的详情页也有「取消锁定…」——验一次即永久解锁，不必先解锁查看。
             // 按钮永不置灰（C12）：验证不可用时点按给原因，见 removeLockFromDetail()。
             Button { removeLockFromDetail() } label: { Text("取消锁定…") }
-                .buttonStyle(GhostButtonStyle(height: 30, hPad: 18)).handCursor()
+                .buttonStyle(PillButtonStyle(bg: draft.paper.ink.opacity(0.09), fg: draft.paper.ink, height: 30, hPad: 18)).handCursor()
                 .accessibilityLabel("取消锁定这张便签")
                 .help("验一次身份，这张便签以后不再自动上锁")
 
             if let at = draft.lockedAt {
                 Text("锁定于 \(TimeLabel.card(at))")
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(draft.paper.ink.opacity(0.32))
+                    .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
             }
         }
         .frame(maxWidth: .infinity)
@@ -278,23 +278,21 @@ struct NoteDetailSheet: View {
                 } label: {
                     Text(tag)
                         .font(.ui(T.auxSize, .medium))
-                        .foregroundStyle(draft.paper.ink.opacity(draft.tag == tag ? 0.9 : 0.42))
+                        .foregroundStyle(draft.paper.ink.opacity(draft.tag == tag ? 1 : T.paperHintAlpha))
                         .frame(height: 24)
                         .padding(.horizontal, 9)
                         .background(
-                            Capsule().fill(draft.paper.ink.opacity(draft.tag == tag ? 0.10 : 0.04))
+                            Capsule().fill(draft.paper.ink.opacity(draft.tag == tag ? 0.13 : 0))
                         )
                 }
                 .buttonStyle(.plain).handCursor()
             }
             Spacer(minLength: 8)
-            if draft.isLocked {
-                Label("已锁定", systemImage: "lock.fill")
-                    .font(.ui(T.captionSize))
-                    .foregroundStyle(draft.paper.ink.opacity(0.5))
-            }
+            if draft.isChecklist { editToggleRow }
+            Color.clear.frame(width: 24, height: 24)
         }
-        .padding(.bottom, 14)
+        .measureWall(.detailTags)
+        .padding(.bottom, 16)
     }
 
     /// 清单/编辑双模式（P1-3，照抄刘海详情的交互，不发明新交互）：
@@ -344,7 +342,7 @@ struct NoteDetailSheet: View {
                 if draft.text.isEmpty {
                     Text("写点什么…")
                         .font(.ui(15))
-                        .foregroundStyle(draft.paper.ink.opacity(0.3))
+                        .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                         // 与 TextEditor 的文字起点对齐，否则光标压在占位字上
                         .offset(x: EditorMetrics.textOrigin.width, y: EditorMetrics.textOrigin.height)
                 }
@@ -357,7 +355,7 @@ struct NoteDetailSheet: View {
                     .lineSpacing(5)
             } else {
                 EditorPlaceholder(text: "写点什么…",
-                                  color: draft.paper.ink.opacity(0.3),
+                                  color: draft.paper.ink.opacity(T.paperHintAlpha),
                                   fontSize: 15)
                     .frame(maxWidth: .infinity, minHeight: liveSave ? 0 : 150,
                            maxHeight: liveSave ? .infinity : 150,
@@ -381,11 +379,11 @@ struct NoteDetailSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                     .font(.icon(15))
-                    .foregroundStyle(item.done ? draft.paper.ink : draft.paper.ink.opacity(0.35))
+                    .foregroundStyle(item.done ? draft.paper.ink : draft.paper.ink.opacity(T.paperHintAlpha))
                 Text(item.text)
                     .font(.ui(13.5))
-                    .foregroundStyle(item.done ? draft.paper.ink.opacity(0.45) : draft.paper.ink)
-                    .strikethrough(item.done, color: draft.paper.ink.opacity(0.45))
+                    .foregroundStyle(item.done ? draft.paper.ink.opacity(T.paperHintAlpha) : draft.paper.ink)
+                    .strikethrough(item.done, color: draft.paper.ink.opacity(T.paperHintAlpha))
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }
@@ -399,7 +397,7 @@ struct NoteDetailSheet: View {
     /// 13pt 文案 + 12pt 图标。
     private var editToggleRow: some View {
         HStack {
-            Spacer(minLength: 0)
+            if liveSave { Spacer(minLength: 0) }
             Button {
                 isEditingText.toggle()
                 if isEditingText { focusDetailToken += 1 }
@@ -412,7 +410,7 @@ struct NoteDetailSheet: View {
                 }
                 .foregroundStyle(draft.paper.ink.opacity(0.9))
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .frame(height: liveSave ? 28 : 24)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(draft.paper.ink.opacity(0.08))
@@ -420,7 +418,7 @@ struct NoteDetailSheet: View {
             }
             .buttonStyle(.plain).handCursor()
         }
-        .padding(.bottom, liveSave ? 3 : 8)
+        .padding(.bottom, liveSave ? 4 : 0)
     }
 
     private func imageBlock(_ ns: NSImage, maxHeight: CGFloat) -> some View {
@@ -434,23 +432,21 @@ struct NoteDetailSheet: View {
 
     private var desktopFooter: some View {
         HStack(spacing: 6) {
-            Menu {
-                ForEach(detailTags, id: \.self) { tag in
-                    Button { saveDesktopDraft(tag: tag) } label: {
-                        if draft.tag == tag { Label(tag, systemImage: "checkmark") } else { Text(tag) }
-                    }
-                }
-            } label: {
-                Text(draft.tag.isEmpty ? "类型" : draft.tag)
-                    .lineLimit(1)
+            PaperMenu(items: detailTags.map { tag in
+                PaperItem(title: tag, icon: "tag", checked: draft.tag == tag) { saveDesktopDraft(tag: tag) }
+            }) {
+                HStack(spacing: 4) {
+                    Text(draft.tag.isEmpty ? "类型" : draft.tag).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.icon(10, .medium))
+                }.frame(minWidth: 50, maxWidth: 80, minHeight: 28, alignment: .leading)
             }
-            .menuStyle(.borderlessButton)
+            .environment(\.colorScheme, .light)
             .font(.ui(T.captionSize, .medium))
             .foregroundStyle(draft.paper.ink)
-            .frame(maxWidth: 80, alignment: .leading)
+            .measureWall(.desktopChoice)
             .accessibilityLabel("便签类型")
             .accessibilityValue(draft.tag)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             paperTrack
             let temporarilyUnlocked = store.isTemporarilyUnlocked(draft.id)
             Button {
@@ -458,17 +454,17 @@ struct NoteDetailSheet: View {
             } label: {
                 Image(systemName: "lock.open")
                     .font(.icon(11, .medium))
-                    .foregroundStyle(draft.paper.ink.opacity(0.65))
-                    .frame(width: 22, height: 24)
+                    .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).handCursor()
             .accessibilityLabel(temporarilyUnlocked ? "取消锁定这张便签" : "锁定这张便签")
             .help(temporarilyUnlocked ? "取消锁定" : "锁定这张便签")
         }
-        .frame(height: 27)
+        .frame(height: 28)
         .padding(.top, 6)
-        .padding(.trailing, 18)
+        .padding(.trailing, 16)
     }
 
     private var footer: some View {
@@ -477,11 +473,11 @@ struct NoteDetailSheet: View {
             HStack(spacing: 6) {
                 Text("添加于 \(TimeLabel.card(draft.createdAt))")
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(draft.paper.ink.opacity(0.42))
+                    .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                 if draft.updatedAt.timeIntervalSince(draft.createdAt) > 60 {
                     Text("· 编辑于 \(TimeLabel.card(draft.updatedAt))")
                         .font(.ui(T.captionSize))
-                        .foregroundStyle(draft.paper.ink.opacity(0.32))
+                        .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                 }
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -500,7 +496,7 @@ struct NoteDetailSheet: View {
                             Text("取消锁定")
                                 .font(.ui(T.captionSize))
                         }
-                        .foregroundStyle(draft.paper.ink.opacity(0.5))
+                        .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                     }
                     .buttonStyle(.plain).handCursor()
                     .fixedSize()
@@ -515,7 +511,7 @@ struct NoteDetailSheet: View {
                             Text("未锁定")
                                 .font(.ui(T.captionSize))
                         }
-                        .foregroundStyle(draft.paper.ink.opacity(0.5))
+                        .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                     }
                     .buttonStyle(.plain).handCursor()
                     .fixedSize()
@@ -530,7 +526,7 @@ struct NoteDetailSheet: View {
                         Text(store.isDesktopPinned(draft.id) ? "从桌面取下" : "钉到桌面")
                             .font(.ui(T.captionSize))
                     }
-                    .foregroundStyle(draft.paper.ink.opacity(0.5))
+                    .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
                 }
                 .buttonStyle(.plain).handCursor()
                 .fixedSize()
@@ -546,8 +542,9 @@ struct NoteDetailSheet: View {
                                                  height: 28, hPad: 14)).handCursor()
                     .desktopPinTestTarget("保存")
             }
+            .measureWall(.detailActions)
         }
-        .padding(.top, 14)
+        .padding(.top, 16)
     }
 
     private var paperTrack: some View {
@@ -557,14 +554,14 @@ struct NoteDetailSheet: View {
                     if liveSave { saveDesktopDraft(paper: p) } else { box.note.paper = p }
                 } label: {
                     PaperSwatch(paper: p, ink: draft.paper.ink,
-                                selected: draft.paper == p, side: liveSave ? 13 : 15, cell: liveSave ? 18 : 22)
+                                selected: draft.paper == p, side: liveSave ? 13 : 15, cell: 24)
                 }
                 .buttonStyle(.plain).handCursor()
                 .accessibilityLabel("换成\(p.title)纸")
             }
         }
-        .padding(.horizontal, liveSave ? 5 : 8)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(draft.paper.ink.opacity(0.10))
@@ -576,14 +573,15 @@ struct NoteDetailSheet: View {
         Button { save() } label: {
             Image(systemName: "xmark")
                 .font(.icon(9, .bold))
-                .foregroundStyle(draft.paper.ink.opacity(0.45))
-                .frame(width: 22, height: 22)
+                .foregroundStyle(draft.paper.ink.opacity(T.paperHintAlpha))
+                .frame(width: 24, height: 24)
                 .background(Circle().fill(draft.paper.ink.opacity(0.06)))
         }
         .buttonStyle(.plain).handCursor()
+        .measureWall(.detailClose)
         .accessibilityLabel("关闭")
         .desktopPinTestTarget("关闭")
-        .padding(14)
+        .padding(24)
     }
 
     private func save() {
@@ -620,19 +618,23 @@ struct TrashSheet: View {
                 Button("关闭") { onClose() }
                     .buttonStyle(PillButtonStyle(bg: T.insetPressed, fg: T.text, height: 26, hPad: 12)).handCursor()
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 16)
 
             if store.trashedNotes.isEmpty {
-                Text("回收站是空的。删掉的便签会在这里保留 30 天。")
-                    .font(.ui(T.auxSize)).foregroundStyle(T.textDim)
-                    .padding(.vertical, 40)
+                VStack(spacing: 8) {
+                    Image(systemName: "trash").font(.icon(24)).foregroundStyle(T.textDim)
+                    Text("回收站是空的").font(.ui(14, .semibold)).foregroundStyle(T.text)
+                    Text("删除的便签会在这里保留 30 天。")
+                        .font(.ui(T.auxSize)).foregroundStyle(T.textDim)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if RenderFlags.snapshot {
                 trashRows
             } else {
                 ScrollView { trashRows }
             }
         }
-        .padding(22)
+        .padding(24)
         .frame(width: 520, height: 420, alignment: .topLeading)
         .background(T.panel)
         .alert(confirm == .empty ? "清空回收站？" : "彻底删除这张便签？", isPresented: Binding(
@@ -654,19 +656,26 @@ struct TrashSheet: View {
         }
     }
 
+    private func trashTitle(_ note: Note) -> String {
+        if let line = note.text.split(whereSeparator: \.isNewline).first {
+            return String(line.prefix(80))
+        }
+        return note.image == nil ? "空便签" : "图片便签"
+    }
+
     private var trashRows: some View {
         VStack(spacing: 8) {
             ForEach(store.trashedNotes) { note in
                 HStack(spacing: 10) {
                     RoundedRectangle(cornerRadius: 4)
                         .fill(note.paper.paper)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                     if note.isLocked {
                         // 锁定便签在回收站里也不露出内容（PRD §2.8）
                         Label("已锁定的便签", systemImage: "lock.fill")
                             .font(.ui(T.auxSize)).foregroundStyle(T.textDim)
                     } else {
-                        Text(note.text.replacingOccurrences(of: "\n", with: " ").prefix(40))
+                        Text(trashTitle(note))
                             .font(.ui(T.auxSize)).foregroundStyle(T.text)
                             .lineLimit(1)
                     }
@@ -676,7 +685,7 @@ struct TrashSheet: View {
                     Button("彻底删除") { confirm = .delete(note.id) }
                         .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
                 }
-                .padding(10)
+                .padding(12)
                 .background(RoundedRectangle(cornerRadius: 8).fill(T.panelCard))
             }
         }
@@ -731,9 +740,9 @@ struct SettingsSheet: View {
     /// 说明文字跟着当前选择走：三种模式的实际行为不一样，不要用一句通用废话糊过去。
     private var appearanceHint: String {
         switch store.appearance {
-        case .system: return "跟随 macOS 的浅色/深色设置，系统切换时立刻同步。"
-        case .light:  return "固定浅色。侧栏是米白，主区是纯白，便签靠一圈细边和淡投影压住。"
-        case .dark:   return "固定深色。侧栏 #171717、主区 #212121，比纯黑亮一档，便签才浮得起来。"
+        case .system: return "随 macOS 自动切换浅色和深色。"
+        case .light:  return "始终使用浅色外观。"
+        case .dark:   return "始终使用深色外观。"
         }
     }
 
@@ -775,7 +784,7 @@ struct SettingsSheet: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text("设置").font(.ui(15, .semibold)).foregroundStyle(T.text)
+            Text("设置").font(.ui(16, .semibold)).foregroundStyle(T.text)
             Spacer()
             Button("完成") { onClose() }
                 .buttonStyle(PillButtonStyle(bg: T.insetPressed, fg: T.text, height: 26, hPad: 12)).handCursor()
@@ -842,8 +851,15 @@ struct SettingsSheet: View {
         }
     }
 
+    private var vaultSubtitle: String {
+        if let root = VaultManager.currentRoot, root.standardizedFileURL.path != Paths.support.standardizedFileURL.path {
+            return root.path
+        }
+        return "切换或新建仓库后，随手贴会重新启动"
+    }
+
     private var settingsBody: some View {
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 24) {
                     group("外观") {
                         VStack(alignment: .leading, spacing: 10) {
                             AppearancePicker(current: store.appearance) { mode in
@@ -869,18 +885,27 @@ struct SettingsSheet: View {
                                 Text("\(Int((store.fontScale * 100).rounded()))%")
                                     .font(.ui(T.auxSize, .medium))
                                     .foregroundStyle(T.textDim)
-                                    .frame(width: 44, alignment: .trailing)
+                                    .monospacedDigit().fixedSize()
+                                    .frame(minWidth: 56, alignment: .trailing)
+                                    .measureWall(.scaleValue)
                             }
-                            Text("⌘+ / ⌘- 可以 5% 一档微调，⌘0 恢复标准。")
+                            Text("按 ⌘+ 或 ⌘− 每次调整 5%，按 ⌘0 恢复默认。")
                                 .font(.ui(T.captionSize)).foregroundStyle(T.textFaint)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
                     group("通用") {
+                        row("新手引导", subtitle: "跟着提示记下便签，再从屏幕边缘取回") {
+                            Button("重新体验") {
+                                ui?.revealComposer()
+                                store.restartGuide()
+                                onClose()
+                            }.measureWall(.replay).buttonStyle(PillButtonStyle(height: 28, hPad: 12)).handCursor()
+                        }
                         row("显示清单完成数", subtitle: "卡片底部显示 2/5 这样的计数") {
                             if RenderFlags.snapshot {
                                 FakeSwitch(on: store.checkCountVisible)
@@ -932,15 +957,15 @@ struct SettingsSheet: View {
                                 .foregroundStyle(T.accent)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 16)
                                 .padding(.bottom, 10)
                         } else {
-                            hint("点上面的按键就能重新录入。全局快捷键会把这组键从所有 App 手里接过来，被占用或影响系统功能时会在这里说明。")
+                            hint("点按快捷键即可更改。全局快捷键在所有应用中生效，冲突时会在这里提示。")
                         }
                     }
 
                     group("屏幕边缘") {
-                        row("刘海悬浮窗", subtitle: "鼠标移到刘海展开便签；关掉后刘海不再响应，别的软件可以用它") {
+                        row("刘海悬浮窗", subtitle: "将指针移到刘海处展开便签，关闭后可留给其他应用使用") {
                             if RenderFlags.snapshot {
                                 FakeSwitch(on: store.notchEnabled)
                             } else {
@@ -957,10 +982,11 @@ struct SettingsSheet: View {
                             }
                         }
                         row("停靠在", subtitle: "换边立即生效，也可以右键边缘条切换") {
-                            edgePicker(
+                            PaperChoice(name: "停靠在",
                                 selection: store.bind(\.edgeSide),
                                 options: EdgeSide.allCases.map { ($0, $0.title) }
                             )
+                            .measureWall(.dockChoice)
                             .disabled(!store.edgeEnabled)
                             .opacity(store.edgeEnabled ? 1 : 0.45)
                         }
@@ -973,7 +999,7 @@ struct SettingsSheet: View {
                     .id(SettingsSection.edge)
 
                     group("安全") {
-                        row("解锁方式", subtitle: "锁定是把内容加密落盘，解锁要验证身份") {
+                        row("解锁方式", subtitle: "锁定后内容在本机加密保存，解锁需验证身份") {
                             valueText(store.authenticator.kind.title,
                                       accent: !store.authenticator.kind.available)
                         }
@@ -1002,7 +1028,7 @@ struct SettingsSheet: View {
                                     .font(.icon(11)).foregroundStyle(T.accent)
                             }
                         }
-                        hint("锁定的便签不进搜索结果、不显示缩略图，回收站里只显示「已锁定的便签」。主密钥是本机一个 0600 权限的独立文件，不写进存档、不进 Time Machine 备份；退出应用时本次解锁过的便签会自动重新锁上。")
+                        hint("锁定后隐藏正文和缩略图，退出应用时自动重新上锁。密钥单独保存在本机，不随便签存档或 Time Machine 备份。")
                     }
 
                     group("数据") {
@@ -1012,7 +1038,7 @@ struct SettingsSheet: View {
                             }
                             .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
                         }
-                        row("当前仓库", subtitle: VaultManager.currentRoot?.path ?? Paths.support.path) {
+                        row("当前仓库", subtitle: vaultSubtitle) {
                             HStack(spacing: 6) {
                                 Button("切换仓库…") { switchVault() }
                                     .buttonStyle(GhostButtonStyle(height: 24, hPad: 9)).handCursor()
@@ -1054,7 +1080,7 @@ struct SettingsSheet: View {
                     }
 
                     group("关于") {
-                        row("版本", subtitle: "构建号与 GitHub Release 的构建号一致，报障时照着念就行") {
+                        row("版本", subtitle: "反馈问题时请附上版本和构建号") {
                             valueText(AppVersion.display)
                         }
                     }
@@ -1063,7 +1089,7 @@ struct SettingsSheet: View {
         .frame(width: Self.contentWidth, alignment: .leading)
         .padding(.leading, Self.gutter)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 22)
+        .padding(.vertical, 24)
     }
 
     /// 快捷键行：右侧是可录制的组合键，选中热门/危险组合时在行下给出引导。
@@ -1087,7 +1113,7 @@ struct SettingsSheet: View {
                 hint(advice, top: 0)
             }
             if showDivider {
-                Rectangle().fill(T.line).frame(height: 0.5).padding(.leading, 14)
+                Rectangle().fill(T.line).frame(height: 0.5).padding(.leading, 16)
             }
         }
     }
@@ -1097,19 +1123,8 @@ struct SettingsSheet: View {
     private var policyRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             row("解锁有效期", subtitle: "解锁后多久自动重新上锁", showDivider: false) {
-                if RenderFlags.snapshot {
-                    menuChrome(store.unlockPolicy.title)
-                } else {
-                    Picker("", selection: store.bind(\.unlockPolicy)) {
-                        ForEach(UnlockPolicy.allCases) { p in
-                            Text(p.title).tag(p)
-                        }
-                    }
-                    .pickerStyle(.menu).handCursor()
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                }
+                PaperChoice(name: "解锁有效期", selection: store.bind(\.unlockPolicy),
+                            options: UnlockPolicy.allCases.map { ($0, $0.title) }).fixedSize().measureWall(.policyChoice)
             }
             hint(store.unlockPolicy.hint, top: 0)
         }
@@ -1121,23 +1136,12 @@ struct SettingsSheet: View {
     private var idleRelockRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             row("闲置自动重锁", subtitle: "没碰随手贴多久后，把本次解锁过的便签重新锁上", showDivider: false) {
-                if RenderFlags.snapshot {
-                    menuChrome(store.idleRelock.title)
-                } else {
-                    Picker("", selection: store.bind(\.idleRelock)) {
-                        ForEach(IdleRelockOption.allCases) { opt in
-                            Text(opt.title).tag(opt)
-                        }
-                    }
-                    .pickerStyle(.menu).handCursor()
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                }
+                PaperChoice(name: "闲置自动重锁", selection: store.bind(\.idleRelock),
+                            options: IdleRelockOption.allCases.map { ($0, $0.title) }).fixedSize().measureWall(.idleChoice)
             }
             .disabled(store.unlockPolicy != .session)
             .opacity(store.unlockPolicy == .session ? 1 : 0.45)
-            hint("仅对「本次运行」生效。超过所选时间没碰过随手贴，就把本次解锁过的便签重新锁上。选了 1/5/30 分钟的便签本来就有倒计时，不用这一项。", top: 0)
+            hint("仅在解锁有效期为「本次运行」时生效。其他限时解锁按各自的倒计时重新上锁。", top: 0)
         }
     }
 
@@ -1230,58 +1234,13 @@ struct SettingsSheet: View {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
     }
 
-    /// 下拉选择的外观。macOS 的 `borderlessButton` 菜单只剩一行字，
-    /// 用户根本看不出它可点——所以统一加胶囊底 + chevron，和开关、按钮说同一套语言。
-    private func menuChrome(_ text: String) -> some View {
-        HStack(spacing: 5) {
-            Text(text)
-                .font(.ui(T.auxSize, .medium))
-                .foregroundStyle(T.text)
-            Image(systemName: "chevron.down")
-                .font(.icon(7.5, .bold))
-                .foregroundStyle(T.textFaint)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.inset)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(T.line, lineWidth: 0.5)
-        )
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private func edgePicker<Value: Hashable>(selection: Binding<Value>,
-                                             options: [(Value, String)]) -> some View {
-        let current = options.first { $0.0 == selection.wrappedValue }?.1 ?? ""
-        if RenderFlags.snapshot {
-            menuChrome(current)
-        } else {
-            // 用系统标准的下拉外观，不要自己画壳，也不要 borderlessButton：
-            // 后者会把自定义 label 简化成一行字，还在**左边**补一个箭头，
-            // 看上去既不像控件也不是 macOS 的惯例。
-            Picker("", selection: selection) {
-                ForEach(options, id: \.0) { value, title in
-                    Text(title).tag(value)
-                }
-            }
-            .pickerStyle(.menu).handCursor()
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-        }
-    }
 
     private func group(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.ui(T.auxSize, .semibold))
+                .font(.ui(14, .semibold))
                 .kerning(0.2)
-                .foregroundStyle(T.textFaint)
-                .padding(.leading, 2)
+                .foregroundStyle(T.text)
             VStack(spacing: 0) { content() }
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1299,26 +1258,25 @@ struct SettingsSheet: View {
                      @ViewBuilder trailing: () -> some View) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.ui(T.auxSize)).foregroundStyle(T.text)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.ui(T.auxSize, .medium)).foregroundStyle(T.text)
                     Text(subtitle)
                         .font(.ui(T.captionSize))
                         .foregroundStyle(T.textFaint)
-                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
                 trailing()
                     .layoutPriority(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             if showDivider {
                 Rectangle()
                     .fill(T.line)
                     .frame(height: 0.5)
-                    .padding(.leading, 14)
+                    .padding(.leading, 16)
             }
         }
     }
@@ -1380,7 +1338,7 @@ struct SettingsSheet: View {
             .foregroundStyle(T.textFaint)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, top)
             .padding(.bottom, 10)
     }

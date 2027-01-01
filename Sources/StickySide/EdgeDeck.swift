@@ -39,7 +39,7 @@ enum EdgeDeckGeom {
     static let overshoot: CGFloat = 4
     static let tabWidth: CGFloat = 32
     static let tabHeight: CGFloat = 116
-    /// 相邻签的纵向步进：每张签完整露出 4 个汉字
+    /// 相邻签的纵向步进，标题按实际字号适配露出部分
     static let tabStep: CGFloat = 68
     static let noteWidth: CGFloat = 330
     static let noteMinHeight: CGFloat = 248
@@ -223,8 +223,12 @@ final class EdgeDeckController {
         // 墙窗口被拖到另一块屏，条要跟着过去
         moveObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didMoveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reposition(animated: false) }
+        ) { [weak self] event in
+            // 面板动画本身也会发送 didMove，不要用非动画定位打断自身。
+            MainActor.assumeIsolated {
+                guard let window = event.object as? NSWindow, window === AppContext.shared.wallWindow else { return }
+                self?.reposition(animated: false)
+            }
         }
 
         updateVisibility()
@@ -271,6 +275,8 @@ final class EdgeDeckController {
             onContextAction: { [weak self] action in self?.contextAction(action) }
         )
         let host = NSHostingView(rootView: view)
+        // 浮窗的尺寸完全交给 EdgeDeckGeom，避免编辑器重新布局时反向调整窗口。
+        host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         p.contentView = host
         panel = p
@@ -387,6 +393,7 @@ final class EdgeDeckController {
         model.draft = note.text
         model.flashSaved = false
         model.phase = .pull(id)
+        store.didPullFromEdge(id)
         // v0.9.15：边缘窗口不再注册手型光标（floating 面板 + 窗口动画 + 视图树重建
         // 会和系统光标管理反复打架，修复多轮仍偶发闪烁），这里保持系统默认光标。
         reposition(animated: true)
@@ -702,7 +709,14 @@ struct EdgeDeckView: View {
         let lean = pulled ? 0 : leans[index % 4] * (side == .right ? 1 : -1)
         return Button { onPick(note.id) } label: {
             VStack(spacing: 1) {
-                verticalChars(String(note.edgeTitle.prefix(4)), ink: note.paper.ink, size: 12)
+                // 上方的签会被下一张覆盖，按未遮挡的空间选择完整字数。
+                let exposed = pulled || index == notes.count - 1 ? EdgeDeckGeom.tabHeight : EdgeDeckGeom.tabStep
+                ViewThatFits(in: .vertical) {
+                    verticalChars(String(note.edgeTitle.prefix(4)), ink: note.paper.ink)
+                    verticalChars(String(note.edgeTitle.prefix(3)), ink: note.paper.ink)
+                    verticalChars(String(note.edgeTitle.prefix(2)), ink: note.paper.ink)
+                }
+                .frame(height: exposed - 16, alignment: .top)
                 Spacer(minLength: 0)
             }
             .padding(.top, 8)
@@ -720,7 +734,7 @@ struct EdgeDeckView: View {
             .overlay(alignment: side == .right ? .leading : .trailing) {
                 if pulled {
                     Capsule()
-                        .fill(note.paper.ink.opacity(0.30))
+                        .fill(note.paper.ink.opacity(T.paperHintAlpha))
                         .frame(width: 3)
                         .padding(.vertical, 12)
                         .padding(.horizontal, 4)
@@ -728,6 +742,7 @@ struct EdgeDeckView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(note.edgeTitle)
         // 手型不挂在单张签上（见 tabsStack 的说明：旋转 + 偏移过的子视图量不准），
         // 整列由一个垫片负责
         // 旋转轴钉在贴屏幕的那条边上：内缘伸错，贴边侧保持一条直线
@@ -828,41 +843,44 @@ struct EdgeDeckView: View {
                 if !note.tag.isEmpty {
                     Text(note.tag)
                         .font(.ui(T.captionSize, .medium))
-                        .foregroundStyle(paper.ink.opacity(0.55))
+                        .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                 }
                 Spacer()
                 Text(TimeLabel.card(note.updatedAt))
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(paper.ink.opacity(0.38))
+                    .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                 Button { copyCurrent(note) } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.icon(8.5, .bold))
-                        .foregroundStyle(paper.ink.opacity(0.45))
-                        .frame(width: 19, height: 19)
+                        .font(.icon(10, .bold))
+                        .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
+                        .frame(width: 24, height: 24)
                         .background(Circle().fill(paper.ink.opacity(0.08)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("复制便签")
                 .help("复制便签（文字 + 图片）")
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.icon(8.5, .bold))
-                        .foregroundStyle(paper.ink.opacity(0.45))
-                        .frame(width: 19, height: 19)
+                        .font(.icon(10, .bold))
+                        .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
+                        .frame(width: 24, height: 24)
                         .background(Circle().fill(paper.ink.opacity(0.08)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("收起便签")
             }
+            .lineLimit(1)
             .padding(.bottom, 8)
 
             if RenderFlags.snapshot {
                 Text(model.draft)
-                    .font(.ui(14.5))
+                    .font(.ui(T.bodySize))
                     .foregroundStyle(paper.ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 // 和主界面一样用自托管文本框：抽出面板每次 onEdit 都会写回 store，
                 // 用 SwiftUI TextEditor 的话，中文输入法组合期间这次发布就会把拼音抹掉。
-                PlainTextEditor(text: $model.draft, fontSize: 14.5, ink: paper.ink,
+                PlainTextEditor(text: $model.draft, fontSize: T.bodySize, ink: paper.ink,
                                 focusOnAppear: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onChange(of: model.draft) { _, newValue in onEdit(newValue) }
@@ -871,18 +889,18 @@ struct EdgeDeckView: View {
             HStack {
                 Text("Esc 收起")
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(paper.ink.opacity(0.30))
+                    .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                 Spacer()
                 Text("已保存")
                     .font(.ui(T.captionSize, .medium))
-                    .foregroundStyle(paper.ink.opacity(0.55))
+                    .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                     .opacity(model.flashSaved ? 1 : 0)
                     .animation(.easeInOut(duration: 0.2), value: model.flashSaved)
             }
             .padding(.top, 6)
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             // 抽出后这张纸不再贴屏幕边（签列在它外侧），所以四角都是圆角：
@@ -907,6 +925,7 @@ struct EdgeDeckView: View {
                     .foregroundStyle(ink)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -915,10 +934,9 @@ struct EdgeDeckView: View {
 extension Note {
     /// 边缘纸签上的标题：第一行非空文字；纯图片便签给固定名
     var edgeTitle: String {
-        let line = text.components(separatedBy: .newlines)
-            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        if let line {
-            return line.trimmingCharacters(in: .whitespaces)
+        for line in text.components(separatedBy: .newlines) {
+            let title = Checklist.split(line)?.0 ?? line.trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty { return title }
         }
         return image != nil ? "图片便签" : "空便签"
     }

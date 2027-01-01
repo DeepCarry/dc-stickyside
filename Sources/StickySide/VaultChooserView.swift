@@ -6,6 +6,9 @@ import AppKit
 /// 文案与布局按设计 §2.2 的草图；字体与颜色走全站 token（`Font.ui` / `T.*`），
 /// 它们只读静态状态，不碰 `AppContext.shared.store`。
 struct VaultChooserView: View {
+    var localBase: URL? = nil
+    var onSelect: ((URL) -> Void)? = nil
+
     /// 打开已有仓库时校验不过的行内报错；新建失败（建目录失败）也写这里。
     @State private var errorMessage: String? = nil
     /// 选择器窗口只调一次尺寸（挂载时从墙默认尺寸缩到 480×360）。
@@ -22,23 +25,40 @@ struct VaultChooserView: View {
             if isStoredMissing {
                 Text("上次的仓库找不到了（可能被移动或删除），请重新选择。")
                     .font(.ui(13))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(T.accent)
                     .multilineTextAlignment(.center)
             }
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 56, height: 56)
-            Text("欢迎使用随手贴")
+            Text(isStoredMissing ? "重新连接便签仓库" : "随手记下，从屏幕边缘取回")
                 .font(.ui(20, .semibold))
                 .foregroundStyle(T.text)
-            Text("你的便签存在这台电脑的一个文件夹（仓库）里，\n卸载软件不会删掉它；换电脑时把文件夹拷走就行。")
+            Text(isStoredMissing ? "打开原文件夹找回便签，或另建一个空仓库。" : "便签保存在这台 Mac 上，无需注册。")
                 .font(.ui(13))
                 .foregroundStyle(T.textDim)
                 .multilineTextAlignment(.center)
+            if !isStoredMissing {
+                Button("开始使用") {
+                    do {
+                        let base = try localBase ?? FileManager.default.url(for: .applicationSupportDirectory,
+                            in: .userDomainMask, appropriateFor: nil, create: true)
+                        let url = try VaultManager.createLocalVault(in: base)
+                        adopt(url)
+                    } catch {
+                        errorMessage = "无法新建本地仓库。请选其他位置，或打开已有仓库。"
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .tint(T.accent)
+                .controlSize(.large)
+                .help("新建于 ~/Library/Application Support/StickySide")
+            }
             HStack(spacing: 12) {
-                Button("新建仓库…") { createVault() }
-                    .buttonStyle(.borderedProminent)
+                Button(isStoredMissing ? "新建仓库…" : "选择其他位置…") { createVault() }
+                    .buttonStyle(.bordered)
                     .controlSize(.large)
                 Button("打开已有仓库…") { openVault() }
                     .buttonStyle(.bordered)
@@ -47,12 +67,10 @@ struct VaultChooserView: View {
             if let errorMessage {
                 Text(errorMessage)
                     .font(.ui(12))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(T.accent)
                     .multilineTextAlignment(.center)
             }
-            Text("首次使用建议选「新建仓库」。")
-                .font(.ui(12))
-                .foregroundStyle(T.textFaint)
+
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,10 +106,7 @@ struct VaultChooserView: View {
             errorMessage = "这个文件夹里没有随手贴仓库，也不是空文件夹"
             return
         }
-        VaultManager.adoptRoot(url)
-        if !VaultSwitcher.relaunch() {
-            errorMessage = "切换失败：无法启动新实例，请手动退出并重新打开随手贴。"
-        }
+        adopt(url)
     }
 
     /// 打开：面板 → 校验 → 认领 → 重启。校验不过 → 行内报错，留在选择器。
@@ -101,6 +116,11 @@ struct VaultChooserView: View {
             errorMessage = "这个文件夹里没有随手贴仓库，也不是空文件夹"
             return
         }
+        adopt(url)
+    }
+
+    private func adopt(_ url: URL) {
+        if let onSelect { onSelect(url); return }
         VaultManager.adoptRoot(url)
         if !VaultSwitcher.relaunch() {
             errorMessage = "切换失败：无法启动新实例，请手动退出并重新打开随手贴。"

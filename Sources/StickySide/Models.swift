@@ -33,7 +33,7 @@ enum Paper: String, Codable, CaseIterable, Identifiable {
     }
 
     /// 墨色的不同强度，用于次级信息。
-    var inkSoft: Color { ink.opacity(0.52) }
+    var inkSoft: Color { ink.opacity(T.paperHintAlpha) }
     var inkFaint: Color { ink.opacity(0.34) }
 
     var title: String {

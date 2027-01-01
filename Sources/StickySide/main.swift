@@ -460,6 +460,8 @@ if args.contains("--notchtest") {
 
 // 调试：把捕获面板显示几秒，供外部截屏取证（不落任何数据）
 // 调试：把捕获面板显示 5 秒，供外部截屏取证（不落任何数据）
+if args.contains("--surfacecheck") { MainActor.assumeIsolated { SurfaceChecks.run() } }
+if args.contains("--firstusetest") { MainActor.assumeIsolated { WallInteractionChecks.firstUse() } }
 if args.contains("--wallclicktest") || args.contains("--captureclicktest") {
     MainActor.assumeIsolated { WallInteractionChecks.run(capture: args.contains("--captureclicktest")) }
 }
@@ -616,13 +618,23 @@ if args.contains("--edgetest") {
         NSApp.setActivationPolicy(.regular)
 
         let es = AppStore.demo()
+        // 演示便签的默认更新时间接近，排序不稳定。固定第三张，覆盖清单归一化与纯文字。
+        var seed = es.notes
+        let plain = args.contains("--plain-third")
+        guard let index = seed.firstIndex(where: { !$0.isLocked && $0.isChecklist }) else { exit(1) }
+        if plain { seed.swapAt(index, 1) } else { seed.swapAt(index, 2) }
+        let baseTime = Date().addingTimeInterval(-600)
+        for i in seed.indices { seed[i].updatedAt = baseTime.addingTimeInterval(-Double(i)) }
+        es.loadDemo(notes: seed, walls: es.walls)
         EdgeDeckController.shared.attach(store: es)
         let ctl = EdgeDeckController.shared
 
         func windowFrame() -> CGRect? {
-            NSApp.windows.first { $0.isVisible && $0.level == .floating }?.frame
+            NSApp.windows.first { $0 is EdgePanel && $0.isVisible && $0.level == .floating }?.frame
         }
+        var failures = 0
         func check(_ name: String, _ ok: Bool) {
+            if !ok { failures += 1 }
             print(ok ? "✓ \(name)" : "✗ \(name)")
         }
         let vf = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -630,12 +642,13 @@ if args.contains("--edgetest") {
         // 截图取证：自己调 screencapture，时机完全可控（外部 sleep 掐不准）
         let shotDir = URL(fileURLWithPath: "shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
-        func shot(_ name: String) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            p.arguments = ["-x", shotDir.appendingPathComponent("edge-\(name).png").path]
-            try? p.run()
-            p.waitUntilExit()
+        @MainActor func shot(_ name: String) {
+            guard let window = NSApp.windows.first(where: { $0 is EdgePanel && $0.isVisible && $0.level == .floating }) else {
+                check("边缘窗口可见", false)
+                return
+            }
+            let path = shotDir.appendingPathComponent("edge-\(name).png").path
+            check("边缘便签截图 \(name)", WallInteractionChecks.shot(window, path) > 0)
         }
 
         // ① 细条
@@ -705,7 +718,7 @@ if args.contains("--edgetest") {
 
             // 抽出面板的编辑器同样要过输入法这一关：它每次 onEdit 都会写回 store，
             // 是比主界面更容易触发 SwiftUI 重算的地方
-            let edgeWin = NSApp.windows.first { $0.isVisible && $0.level == .floating }
+            let edgeWin = NSApp.windows.first { $0 is EdgePanel && $0.isVisible && $0.level == .floating }
             if let tv = findView(NSTextView.self, in: edgeWin?.contentView) {
                 // 抽出的是已有便签，框里本来就有正文；组合串会追加在光标处
                 let original = tv.string
@@ -714,7 +727,9 @@ if args.contains("--edgetest") {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
                 check("抽出面板组合输入：拼音没被删",
                       tv.hasMarkedText() && tv.string == original + "ni'hao")
-                es.update(n)     // 模拟 onEdit 写回 store 引起的整树重算
+                var changed = n
+                changed.paper = n.paper == .pink ? .blue : .pink
+                es.update(changed)     // 实际发布 notes 变化，正文不动
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
                 check("抽出面板写回 store 后拼音仍在",
                       tv.hasMarkedText() && tv.string == original + "ni'hao")
@@ -730,25 +745,37 @@ if args.contains("--edgetest") {
                 ctl.collapse()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 let third = es.edgeNotes[2]
+                check("第三张类型符合预期", third.isChecklist == !plain)
                 ctl.pull(third.id)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                 let before = windowFrame()
-                es.update(third)          // 只刷新 updatedAt，正文不变
-                RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-                let after = windowFrame()
+                let edited = third.text + " QA"
+                ctl.editChanged(edited)
+                ctl.flushSave()
+                // 演示清单首行是普通标题。保存时待办规则会给它补上勾选框。
+                let expected = plain ? edited : "- [ ] " + edited
+                print("edge case", plain ? "text" : "checklist")
+                check("第三张实际写回并成为最近编辑", es.edgeNotes.first?.id == third.id)
+                check("写回内容符合便签类型", es.edgeNotes.first?.text == expected)
+                // 保存后连续采样，不能靠最后回到原位掩盖中途跳动。
+                var frames: [CGRect] = []
+                for _ in 0..<12 {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    if let frame = windowFrame() { frames.append(frame) }
+                }
+                print("edge frames", before as Any, Array(Set(frames.map { NSStringFromRect($0) })))
                 check("编辑写回后面板不跳位（顺序已冻结）",
-                      before != nil && after != nil && abs(before!.minY - after!.minY) < 0.5
-                      && abs(before!.height - after!.height) < 0.5)
+                      before != nil && frames.count == 12 && frames.allSatisfy { $0 == before })
                 check("被编辑的那张仍在原序号",
                       ctl.model.ordered(es.edgeNotes).firstIndex(where: { $0.id == third.id }) == 2)
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(3.0))
+            shot("edited")
         }
         ctl.collapse()
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         check("收起后回到细条宽度",
               abs((windowFrame()?.width ?? 0) - (EdgeDeckGeom.restWidth + EdgeDeckGeom.overshoot)) < 0.5)
-        exit(0)
+        exit(failures == 0 ? 0 : 1)
     }
 }
 
@@ -2354,7 +2381,7 @@ if args.contains("--gridtest") {
                   store.add(text: "图片宽度回归", paper: .cream, tag: "资料",
                             image: bannerImage) != nil)
         }
-        func wallShot(_ width: CGFloat, _ name: String, dark: Bool = false) {
+        @MainActor func wallShot(_ width: CGFloat, _ name: String, dark: Bool = false) {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 820),
                              styleMask: [.titled, .closable, .fullSizeContentView],
                              backing: .buffered, defer: false)
@@ -2368,11 +2395,9 @@ if args.contains("--gridtest") {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            p.arguments = ["-x", "-l", "\(w.windowNumber)", "shots/\(name).png"]
-            try? p.run()
-            p.waitUntilExit()
+            // 在无显示器的 QA 虚拟机内也必须得到本次窗口内容，不能复用旧截图。
+            let bytes = WallInteractionChecks.shot(w, "shots/\(name).png")
+            check("\(name) 当前窗口尺寸及截图", bytes > 0 && abs((w.contentView?.bounds.width ?? 0) - width) <= 1)
             w.close()
         }
         wallShot(960, "grid-960")
@@ -2419,16 +2444,12 @@ if args.contains("--walltest") {
 
         try? FileManager.default.createDirectory(
             at: URL(fileURLWithPath: "shots", isDirectory: true), withIntermediateDirectories: true)
-        func shot(_ name: String) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            p.arguments = ["-x", "-l", "\(win.windowNumber)", "shots/\(name).png"]
-            try? p.run()
-            p.waitUntilExit()
+        var failures = 0
+        @MainActor func shot(_ name: String) {
+            check("生成 " + name, WallInteractionChecks.shot(win, "shots/\(name).png") > 0)
         }
         shot(dark ? "wall-placeholder-dark" : "wall-placeholder")
 
-        var failures = 0
         func check(_ name: String, _ ok: Bool) {
             print(ok ? "✓ \(name)" : "✗ \(name)")
             if !ok { failures += 1 }
@@ -2501,12 +2522,8 @@ if args.contains("--placeholdertest") {
 
         try? FileManager.default.createDirectory(
             at: URL(fileURLWithPath: "shots", isDirectory: true), withIntermediateDirectories: true)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        p.arguments = ["-x", "-l", "\(win.windowNumber)", "shots/placeholder-align.png"]
-        try? p.run()
-        p.waitUntilExit()
-        print("placeholder-align.png written; origin=\(EditorMetrics.textOrigin)")
+        guard WallInteractionChecks.shot(win, "shots/placeholder-align.png") > 0 else { exit(1) }
+        print("✓ placeholder-align.png origin=\(EditorMetrics.textOrigin)")
         exit(0)
     }
 }

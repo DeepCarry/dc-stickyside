@@ -46,7 +46,8 @@ struct SearchPalette: View {
                 .onTapGesture { close() }
             panel
                 .frame(width: 560)
-                .padding(.top, 64)
+                .measureWall(.searchPanel)
+                .padding(.vertical, 24)
         }
         .onAppear {
             installKeys()
@@ -81,8 +82,14 @@ struct SearchPalette: View {
                     .foregroundStyle(store.searchText.isEmpty ? T.textFaint : T.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TextField("", text: store.bind(\.searchText),
-                          prompt: Text("搜索便签、标签、墙…").foregroundStyle(T.textFaint))
+                TextField("", text: store.bind(\.searchText))
+                    .accessibilityLabel("搜索便签、标签、墙")
+                    .background(alignment: .leading) {
+                        if store.searchText.isEmpty {
+                            Text("搜索便签、标签、墙…").foregroundStyle(T.textDim)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .textFieldStyle(.plain)
                     .font(.ui(15))
                     .foregroundStyle(T.text)
@@ -94,7 +101,7 @@ struct SearchPalette: View {
                     .font(.ui(T.captionSize, .medium))
                     .foregroundStyle(T.textFaint)
                     .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
+                    .frame(minHeight: 24)
                     .background(RoundedRectangle(cornerRadius: 5).fill(T.inset))
             }
             .buttonStyle(.plain)
@@ -105,16 +112,17 @@ struct SearchPalette: View {
         .padding(.vertical, 13)
     }
 
-    /// showAll 分支是 ScrollView，否则是 VStack，两种类型必须由 ViewBuilder 归一（C4）。
-    @ViewBuilder
+    // 窗口较矮或字号较大时只滚动结果区，输入框和键盘提示保持可见。
     private var resultsArea: some View {
-        if ui.searchShowAll {
-            ScrollView {
-                resultsList
+        ViewThatFits(in: .vertical) {
+            resultsList.fixedSize(horizontal: false, vertical: true)
+            ScrollViewReader { proxy in
+                ScrollView { resultsList }
+                    .frame(maxHeight: 420)
+                    .onChange(of: clampedSelection) { _, index in
+                        proxy.scrollTo(index)
+                    }
             }
-            .frame(maxHeight: 420)
-        } else {
-            resultsList
         }
     }
 
@@ -134,6 +142,7 @@ struct SearchPalette: View {
             } else {
                 ForEach(Array(results.enumerated()), id: \.element.id) { idx, note in
                     resultRow(note, selected: idx == clampedSelection)
+                        .id(idx)
                         .onTapGesture { open(note) }
                         .onHover { if $0 { ui.searchSelection = idx } }
                 }

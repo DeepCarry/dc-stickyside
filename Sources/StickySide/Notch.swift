@@ -73,7 +73,7 @@ struct NotchGeometry {
     // v0.2.2 卡片布局常量
     static let cardBottomRadius: CGFloat = 18   // 垂落卡片的下圆角（刘海半径比例的平移）
     static let shoulderRadius: CGFloat = 10     // 卡片顶部两肩的贴合圆角
-    static let rowH: CGFloat = 38               // 最近便签单行高度
+    static var rowH: CGFloat { ceil(36 * FontScale.current) + 12 }               // 最近便签单行高度
     static let maxListNotes = 5                 // 刘海列表最多显示条数
     static let detailHeight: CGFloat = 400      // 详情页展开高度（内容在内部滚动）
 
@@ -922,7 +922,7 @@ struct NotchNoteRow: View {
                         .lineLimit(1)
                 }
                 .font(.ui(T.captionSize))
-                .foregroundStyle(Color.white.opacity(0.45))
+                .foregroundStyle(Color.white.opacity(0.72))
             }
             Spacer(minLength: 4)
             // 悬停才浮现的操作：复制 + 删除。编辑不设按钮——点行本身就是打开这条。
@@ -935,6 +935,7 @@ struct NotchNoteRow: View {
         }
         .padding(.horizontal, 8)
         .frame(height: NotchGeometry.rowH)
+        .measureWall(.notchRow)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -1173,7 +1174,7 @@ struct NotchNoteDetailView: View {
             HStack(spacing: 8) {
                 Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                     .font(.icon(15))
-                    .foregroundStyle(item.done ? ink : ink.opacity(0.35))
+                    .foregroundStyle(item.done ? ink : ink.opacity(T.paperHintAlpha))
                 Text(item.text)
                     .font(.ui(13.5))
                     .foregroundStyle(item.done ? inkSoft : ink)

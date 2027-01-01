@@ -416,7 +416,7 @@ struct PinnedNoteView: View {
                 .overlay(alignment: .leading) {
                     Image(systemName: "line.horizontal.3")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(liveNote.paper.ink.opacity(0.55))
+                        .foregroundStyle(liveNote.paper.ink.opacity(T.paperHintAlpha))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -437,7 +437,7 @@ struct PinnedNoteView: View {
                 .font(.ui(T.captionSize, .medium))
                 .foregroundStyle(isOnTop ? liveNote.paper.paper : liveNote.paper.ink.opacity(0.75))
                 .padding(.horizontal, 8)
-                .frame(height: 20)
+                .frame(height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(isOnTop
@@ -461,7 +461,7 @@ struct PinnedNoteView: View {
             Image(systemName: "pin")
                 .font(.icon(12, .medium))
                 .foregroundStyle(liveNote.paper.ink.opacity(0.75))
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 24)
                 .background(Circle().fill(liveNote.paper.ink.opacity(0.08)))
         }
         .buttonStyle(.plain).handCursor()
@@ -476,7 +476,7 @@ struct PinnedNoteView: View {
             .overlay {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(liveNote.paper.ink.opacity(0.55))
+                    .foregroundStyle(liveNote.paper.ink.opacity(T.paperHintAlpha))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

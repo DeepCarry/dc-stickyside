@@ -71,6 +71,8 @@ struct Archive: Codable {
     var desktopPins: [DesktopPin]? = nil
     /// 首次提示「边缘有条」是否已展示过
     var edgeIntroduced: Bool? = nil
+    /// 未知阶段按关闭处理，不能让引导版本变化触发整库损坏恢复。
+    var firstUse: String? = nil
     /// 首次钉到桌面时提示「投屏 / 截屏时会一同出现」是否已展示过（Task 5）。
     /// edgeIntroduced 的同款模式：一个 Bool 旗子，不另起一套 tips 系统。
     var desktopScreenShareTipShown: Bool? = nil
@@ -129,6 +131,7 @@ final class AppStore: ObservableObject {
     @Published var edgeSide: EdgeSide = .right { didSet { scheduleSave() } }
     /// 边缘条最多显示几张最近编辑的便签
     @Published var edgeCount: Int = 8 { didSet { scheduleSave() } }
+    @Published private(set) var firstUse: FirstUse?
     /// 首次 Toast 只出现一次
     @Published var edgeIntroduced: Bool = false { didSet { scheduleSave() } }
 
@@ -329,6 +332,7 @@ final class AppStore: ObservableObject {
             // canDesktopPin 的 hasContent 门只管「新钉」，不管已钉的存续。
             // 显示时 syncPins() 还会再守一次（运行时锁 / 删的漏网之鱼不上桌面）。
             desktopPins = Self.validDesktopPins(a.desktopPins ?? [], notes: notes)
+            firstUse = a.firstUse.flatMap(FirstUse.init(rawValue:))
             edgeIntroduced = a.edgeIntroduced ?? false
             desktopScreenShareTipShown = a.desktopScreenShareTipShown ?? false
             sidebarMode = a.sidebarMode ?? .expanded
@@ -389,6 +393,7 @@ final class AppStore: ObservableObject {
         a.edgeSide = edgeSide
         a.edgeCount = edgeCount
         a.desktopPins = desktopPins.isEmpty ? nil : desktopPins
+        a.firstUse = firstUse?.rawValue
         a.edgeIntroduced = edgeIntroduced
         a.desktopScreenShareTipShown = desktopScreenShareTipShown
         a.sidebarMode = sidebarMode
@@ -406,38 +411,46 @@ final class AppStore: ObservableObject {
 
     // MARK: 首次启动
 
+    func didPullFromEdge(_ id: UUID) {
+        guard firstUse == .retrieve, edgeEnabled, edgeNotes.contains(where: { $0.id == id }) else { return }
+        firstUse = .finished
+        saveNow()
+    }
+
+    // 同一份应用重新启动沿用原进度。复制出的新 .app 有独立文件标识；
+    // 跨版本替换通常是升级，不打断用户。仅记录本机元数据，不向应用包写文件。
+    func prepareGuide(bundle: URL = Bundle.main.bundleURL, defaults: UserDefaults = .standard,
+                      version: String = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") {
+        guard let info = try? FileManager.default.attributesOfItem(atPath: bundle.path),
+              let inode = info[.systemFileNumber] as? NSNumber,
+              let volume = try? bundle.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString else { return }
+        let key = "guide.install.v1"
+        let id = "\(volume)-\(inode)"
+        let previous = defaults.dictionary(forKey: key)
+        defaults.set(["id": id, "version": version], forKey: key)
+        guard previous?["id"] as? String != id,
+              previous == nil || previous?["version"] as? String == version else { return }
+        firstUse = .write
+    }
+
+    func restartGuide() {
+        firstUse = .write
+        saveNow()
+    }
+
+    func dismissFirstUse() {
+        firstUse = nil
+        saveNow()
+    }
+
     private func seedIfNeeded() {
         guard !didSeed else { return }
         let wall = Wall(name: "我的便签", sortOrder: 0, isDefault: true)
         walls = [wall]
-        notes = [
-            Note(wallID: wall.id,
-                 text: "欢迎使用随手贴\n这是你的第一张便签。灵感、待办、临时要用的东西，都可以贴在这里。",
-                 paper: .yellow, tag: "灵感",
-                 createdAt: Date().addingTimeInterval(-10), updatedAt: Date().addingTimeInterval(-10),
-                 isPinned: true),
-            Note(wallID: wall.id,
-                 text: "三秒上手\n⌥Space 随时记，⇧⌘Space 打开便签墙。两个快捷键，都能在设置里改。",
-                 paper: .blue, tag: "资料",
-                 createdAt: Date().addingTimeInterval(-20), updatedAt: Date().addingTimeInterval(-20)),
-            Note(wallID: wall.id,
-                 text: "新手任务\n- [x] 按 ⌥Space 记下第一条\n- [ ] 换一张喜欢的纸色\n- [ ] 把这张便签置顶",
-                 paper: .mint, tag: "待办",
-                 createdAt: Date().addingTimeInterval(-30), updatedAt: Date().addingTimeInterval(-30)),
-            Note(wallID: wall.id,
-                 text: "贴在手边\n屏幕边缘、刘海、菜单栏——不用打开 App，便签就在眼前。",
-                 paper: .purple, tag: "想法",
-                 createdAt: Date().addingTimeInterval(-40), updatedAt: Date().addingTimeInterval(-40)),
-            Note(wallID: wall.id,
-                 text: "一键复制整张\n点卡片菜单「复制便签」，文字和图片整张带走，粘贴到任何地方。",
-                 paper: .cream, tag: "资料",
-                 createdAt: Date().addingTimeInterval(-50), updatedAt: Date().addingTimeInterval(-50)),
-            Note(wallID: wall.id,
-                 text: "一句话\n工具要轻，轻到不打断想法本身。",
-                 paper: .yellow, tag: "灵感",
-                 createdAt: Date().addingTimeInterval(-60), updatedAt: Date().addingTimeInterval(-60),
-                 isFavorite: true)
-        ]
+        if !FileManager.default.fileExists(atPath: Paths.storeFile.path), notes.isEmpty {
+            firstUse = .write
+            edgeIntroduced = true
+        }
         didSeed = true
         saveNow()
     }
@@ -495,6 +508,7 @@ final class AppStore: ObservableObject {
         note.image = image
         note.sortOrder = maxOrder + 100
         notes.append(note)
+        if firstUse == .write { firstUse = .retrieve }
         // 刚贴上的那张：卡片落下动画用；胶囊行也记一笔，三个入口都看得到它。
         lastAddedID = note.id
         recentCaptures.removeAll { $0 == note.id }
