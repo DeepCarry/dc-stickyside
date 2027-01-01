@@ -618,6 +618,14 @@ if args.contains("--edgetest") {
         NSApp.setActivationPolicy(.regular)
 
         let es = AppStore.demo()
+        // 演示便签的默认更新时间接近，排序不稳定。固定第三张，覆盖清单归一化与纯文字。
+        var seed = es.notes
+        let plain = args.contains("--plain-third")
+        guard let index = seed.firstIndex(where: { !$0.isLocked && $0.isChecklist }) else { exit(1) }
+        if plain { seed.swapAt(index, 1) } else { seed.swapAt(index, 2) }
+        let baseTime = Date().addingTimeInterval(-600)
+        for i in seed.indices { seed[i].updatedAt = baseTime.addingTimeInterval(-Double(i)) }
+        es.loadDemo(notes: seed, walls: es.walls)
         EdgeDeckController.shared.attach(store: es)
         let ctl = EdgeDeckController.shared
 
@@ -737,14 +745,18 @@ if args.contains("--edgetest") {
                 ctl.collapse()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 let third = es.edgeNotes[2]
+                check("第三张类型符合预期", third.isChecklist == !plain)
                 ctl.pull(third.id)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                 let before = windowFrame()
                 let edited = third.text + " QA"
                 ctl.editChanged(edited)
                 ctl.flushSave()
-                check("第三张实际写回并成为最近编辑", es.edgeNotes.first?.id == third.id &&
-                      es.edgeNotes.first?.text == edited)
+                // 演示清单首行是普通标题。保存时待办规则会给它补上勾选框。
+                let expected = plain ? edited : "- [ ] " + edited
+                print("edge case", plain ? "text" : "checklist")
+                check("第三张实际写回并成为最近编辑", es.edgeNotes.first?.id == third.id)
+                check("写回内容符合便签类型", es.edgeNotes.first?.text == expected)
                 // 保存后连续采样，不能靠最后回到原位掩盖中途跳动。
                 var frames: [CGRect] = []
                 for _ in 0..<12 {
