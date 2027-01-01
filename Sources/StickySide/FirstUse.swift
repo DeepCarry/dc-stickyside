@@ -26,7 +26,7 @@ struct FirstUseStrip: View {
 
     private var title: String {
         switch step {
-        case .write: return "记下第一张便签"
+        case .write: return store.notes.isEmpty ? "记下第一张便签" : "记一张新便签"
         case .retrieve: return "已记下，试试从边缘取回"
         case .finished: return "已从边缘取回便签"
         }

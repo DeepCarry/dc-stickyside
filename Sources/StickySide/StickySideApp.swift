@@ -61,6 +61,7 @@ struct StickySideApp: App {
             if storedPath == nil {  // 认领老目录：顺手把路径写回 UserDefaults
                 UserDefaults.standard.set(url.path, forKey: VaultManager.defaultsKey)
             }
+            AppContext.shared.store.prepareGuide()
             _store = StateObject(wrappedValue: AppContext.shared.store)
         case .needsChoice:
             _store = StateObject(wrappedValue: AppStore(inMemory: true))

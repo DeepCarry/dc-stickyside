@@ -432,17 +432,14 @@ struct NoteDetailSheet: View {
 
     private var desktopFooter: some View {
         HStack(spacing: 6) {
-            Menu {
-                ForEach(detailTags, id: \.self) { tag in
-                    Button { saveDesktopDraft(tag: tag) } label: {
-                        if draft.tag == tag { Label(tag, systemImage: "checkmark") } else { Text(tag) }
-                    }
-                }
-            } label: {
-                Text(draft.tag.isEmpty ? "类型" : draft.tag)
-                    .lineLimit(1)
+            PaperMenu(items: detailTags.map { tag in
+                PaperItem(title: tag, icon: "tag", checked: draft.tag == tag) { saveDesktopDraft(tag: tag) }
+            }) {
+                HStack(spacing: 4) {
+                    Text(draft.tag.isEmpty ? "类型" : draft.tag).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.icon(10, .medium))
+                }.frame(minHeight: 28)
             }
-            .menuStyle(.borderlessButton)
             .environment(\.colorScheme, .light)
             .font(.ui(T.captionSize, .medium))
             .foregroundStyle(draft.paper.ink)
@@ -902,6 +899,13 @@ struct SettingsSheet: View {
                     }
 
                     group("通用") {
+                        row("新手引导", subtitle: "跟着提示记下便签，再从屏幕边缘取回") {
+                            Button("重新体验") {
+                                ui?.browsing = false
+                                store.restartGuide()
+                                onClose()
+                            }.measureWall(.replay).buttonStyle(PillButtonStyle(height: 28, hPad: 12)).handCursor()
+                        }
                         row("显示清单完成数", subtitle: "卡片底部显示 2/5 这样的计数") {
                             if RenderFlags.snapshot {
                                 FakeSwitch(on: store.checkCountVisible)
@@ -978,7 +982,7 @@ struct SettingsSheet: View {
                             }
                         }
                         row("停靠在", subtitle: "换边立即生效，也可以右键边缘条切换") {
-                            edgePicker(
+                            PaperChoice(name: "停靠在",
                                 selection: store.bind(\.edgeSide),
                                 options: EdgeSide.allCases.map { ($0, $0.title) }
                             )
@@ -1118,19 +1122,8 @@ struct SettingsSheet: View {
     private var policyRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             row("解锁有效期", subtitle: "解锁后多久自动重新上锁", showDivider: false) {
-                if RenderFlags.snapshot {
-                    menuChrome(store.unlockPolicy.title)
-                } else {
-                    Picker("", selection: store.bind(\.unlockPolicy)) {
-                        ForEach(UnlockPolicy.allCases) { p in
-                            Text(p.title).tag(p)
-                        }
-                    }
-                    .pickerStyle(.menu).handCursor()
-                    .labelsHidden()
-                    .controlSize(.regular)
-                    .fixedSize()
-                }
+                PaperChoice(name: "解锁有效期", selection: store.bind(\.unlockPolicy),
+                            options: UnlockPolicy.allCases.map { ($0, $0.title) }).fixedSize()
             }
             hint(store.unlockPolicy.hint, top: 0)
         }
@@ -1142,19 +1135,8 @@ struct SettingsSheet: View {
     private var idleRelockRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             row("闲置自动重锁", subtitle: "没碰随手贴多久后，把本次解锁过的便签重新锁上", showDivider: false) {
-                if RenderFlags.snapshot {
-                    menuChrome(store.idleRelock.title)
-                } else {
-                    Picker("", selection: store.bind(\.idleRelock)) {
-                        ForEach(IdleRelockOption.allCases) { opt in
-                            Text(opt.title).tag(opt)
-                        }
-                    }
-                    .pickerStyle(.menu).handCursor()
-                    .labelsHidden()
-                    .controlSize(.regular)
-                    .fixedSize()
-                }
+                PaperChoice(name: "闲置自动重锁", selection: store.bind(\.idleRelock),
+                            options: IdleRelockOption.allCases.map { ($0, $0.title) }).fixedSize()
             }
             .disabled(store.unlockPolicy != .session)
             .opacity(store.unlockPolicy == .session ? 1 : 0.45)
@@ -1251,50 +1233,6 @@ struct SettingsSheet: View {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
     }
 
-    /// 下拉选择的外观。macOS 的 `borderlessButton` 菜单只剩一行字，
-    /// 用户根本看不出它可点——所以统一加胶囊底 + chevron，和开关、按钮说同一套语言。
-    private func menuChrome(_ text: String) -> some View {
-        HStack(spacing: 5) {
-            Text(text)
-                .font(.ui(T.auxSize, .medium))
-                .foregroundStyle(T.text)
-            Image(systemName: "chevron.down")
-                .font(.icon(7.5, .bold))
-                .foregroundStyle(T.textFaint)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.inset)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(T.line, lineWidth: 0.5)
-        )
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private func edgePicker<Value: Hashable>(selection: Binding<Value>,
-                                             options: [(Value, String)]) -> some View {
-        let current = options.first { $0.0 == selection.wrappedValue }?.1 ?? ""
-        if RenderFlags.snapshot {
-            menuChrome(current)
-        } else {
-            // 用系统标准的下拉外观，不要自己画壳，也不要 borderlessButton：
-            // 后者会把自定义 label 简化成一行字，还在**左边**补一个箭头，
-            // 看上去既不像控件也不是 macOS 的惯例。
-            Picker("", selection: selection) {
-                ForEach(options, id: \.0) { value, title in
-                    Text(title).tag(value)
-                }
-            }
-            .pickerStyle(.menu).handCursor()
-            .labelsHidden()
-            .controlSize(.regular)
-            .fixedSize()
-        }
-    }
 
     private func group(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {

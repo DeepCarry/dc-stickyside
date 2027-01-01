@@ -4,6 +4,7 @@ import SwiftUI
 // 仅在界面验收进程收集 SwiftUI 最终布局，坐标以窗口内容左上为原点。
 enum WallRegion: String {
     case capturePin, detailTags, notchRow, scaleValue, detailActions, detailClose, captureActions, captureClose, searchPanel
+    case replay, cardTrigger, sortTrigger, dockChoice, timeChoice, otherChoice, filterTrigger
     case heading, filters, guide, composer, brand, dismiss, browse, search
 }
 
@@ -204,6 +205,142 @@ enum WallInteractionChecks {
         store.dismissFirstUse()
         let old = AppStore()
         check(old.firstUse == nil && old.notes.first?.text == "QA-first", "无进度字段的仓库保留数据且不重放")
+        let prefs = UserDefaults(suiteName: UUID().uuidString)!
+        let app = base.appendingPathComponent("Trial.app")
+        try! FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        store.prepareGuide(bundle: app, defaults: prefs, version: "58")
+        check(store.firstUse == .write && store.notes.first?.text == "QA-first", "旧仓库首次识别安装")
+        store.dismissFirstUse()
+        store.prepareGuide(bundle: app, defaults: prefs, version: "58")
+        check(store.firstUse == nil, "重启不重放")
+        try! FileManager.default.moveItem(at: app, to: base.appendingPathComponent("Trash.app"))
+        try! FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        store.prepareGuide(bundle: app, defaults: prefs, version: "58")
+        check(store.firstUse == .write && store.notes.first?.text == "QA-first", "同路径重装保留旧便签并重放")
+        store.dismissFirstUse()
+        store.prepareGuide(bundle: base, defaults: prefs, version: "59")
+        check(store.firstUse == nil, "版本升级不重放")
+        store.restartGuide()
+        check(AppStore().firstUse == .write, "重新体验持久化")
+        w.appearance = NSAppearance(named: .aqua)
+        w.setContentSize(NSSize(width: 1100, height: 760))
+        store.fontScale = 1
+        w.setContentSize(NSSize(width: 944, height: 640))
+        w.center()
+        let target = store.addWall("TEMP")
+        pump(0.6)
+        shot(w, "menu-before.png")
+        let prior = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+        func popup(_ name: String) -> NSWindow? {
+            let window = NSApp.windows.first { $0.isVisible && !prior.contains($0.windowNumber) && $0.frame.width > 150 }
+            check(window != nil, "展开 " + name)
+            if let window {
+                print(name, w.frame, window.frame, WallFrames.frames[.brand] as Any)
+                check(shot(window, "menu-" + name + ".png") > 0, name)
+            }
+            return window
+        }
+        tap(.brand)
+        if let panel = popup("light") {
+            if let anchor = WallFrames.frames[.brand] {
+                let y = w.frame.minY + w.contentView!.bounds.height - anchor.maxY
+                check(abs(panel.frame.maxY - y) <= 16 && panel.frame.contains(NSPoint(x: w.frame.minX + anchor.midX, y: panel.frame.midY)), "展开位置贴合品牌入口")
+            }
+            if ProcessInfo.processInfo.environment["SS_MENU_CAPTURE"] != nil {
+                print("CAPTURE-NOW")
+                fflush(stdout)
+                pump(6)
+            }
+            click(panel, 80, 110)
+            check(store.selectedWallID == target.id && !panel.isVisible, "选中墙并关闭")
+            shot(w, "menu-after.png")
+        }
+        w.appearance = NSAppearance(named: .darkAqua)
+        store.fontScale = 1.3
+        pump(0.4)
+        tap(.brand)
+        func key(_ panel: NSWindow, _ code: UInt16, _ chars: String) {
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+            NSApp.sendEvent(e)
+            pump(0.35)
+        }
+        if let panel = popup("dark") {
+            key(panel, 53, "\u{1b}")
+            check(!panel.isVisible && store.selectedWallID == target.id, "Esc 关闭不误选")
+        }
+        tap(.sortTrigger)
+        if let panel = popup("sort") {
+            click(panel, 65, 62)
+            check(store.sortMode == .oldest && !panel.isVisible, "排序生效")
+            shot(w, "menu-sorted.png")
+        }
+        tap(.brand)
+        if let panel = popup("cancel") {
+            click(w, 455, 14)
+            check(!panel.isVisible && store.selectedWallID == target.id, "点外部取消")
+        }
+        for n in 1...14 { _ = store.addWall("项目分类与长标题的测试记录第 \(n) 组") }
+        pump(0.5)
+        tap(.brand)
+        if let panel = popup("long") {
+            for _ in 0..<10 { key(panel, 125, "\u{f701}") }
+            shot(panel, "menu-scroll.png")
+            key(panel, 36, "\r")
+            check(!panel.isVisible && store.selectedWallID == store.walls[11].id, "方向键滚动后回车选中")
+        }
+        store.dismissFirstUse()
+        store.fontScale = 1
+        store.selectedWallID = nil
+        w.appearance = NSAppearance(named: .aqua)
+        pump(0.6)
+        tap(.filterTrigger)
+        if let filter = popup("filter") {
+            if let t = WallFrames.frames[.timeChoice] {
+                click(filter, t.midX, t.midY)
+                if let nested = NSApp.windows.first(where: { $0.isVisible && $0 != filter && !prior.contains($0.windowNumber) && $0.frame.width > 150 }) {
+                    shot(nested, "menu-time.png")
+                    click(nested, 70, 62)
+                    check(store.timeFilter == .today && !nested.isVisible, "筛选二级选择生效")
+                } else { check(false, "未展开时间") }
+            } else { check(false, "时间入口不存在") }
+            if filter.isVisible { key(filter, 53, "\u{1b}") }
+        }
+        pump(0.5)
+        tap(.cardTrigger)
+        if let panel = popup("card") {
+            check(panel.contentView?.bounds.width == 220 && w.attachedSheet == nil, "更多操作不打开详情")
+            click(panel, 82, 177)
+            check(shot(panel, "menu-move.png") > 0, "移动到墙子菜单")
+            key(panel, 53, "\u{1b}")
+            check(panel.isVisible, "返回卡片菜单")
+            key(panel, 53, "\u{1b}")
+            check(!panel.isVisible, "退出卡片菜单")
+        }
+        var closed = false
+        func settings(_ section: SettingsSection?) {
+            let ui = WallUI()
+            ui.settingsSection = section
+            w.contentView = NSHostingView(rootView: SettingsSheet(ui: ui) { closed = true }
+                .environmentObject(store).coordinateSpace(name: "wallContent"))
+            w.setContentSize(NSSize(width: 600, height: 640))
+            w.center()
+            pump(0.7)
+        }
+        settings(.edge)
+        shot(w, "menu-settings.png")
+        tap(.dockChoice)
+        if let panel = popup("edge") {
+            click(panel, 60, 24)
+            check(store.edgeSide == .left && !panel.isVisible, "停靠方向选择生效")
+            shot(w, "menu-left.png")
+        }
+        settings(nil)
+        shot(w, "menu-replay.png")
+        tap(.replay)
+        check(closed && store.firstUse == .write && store.notes.first?.text == "QA-first", "点重新体验关闭设置并保留便签")
+        store.dismissFirstUse()
         var future = try! JSONDecoder.archive.decode(Archive.self, from: Data(contentsOf: Paths.storeFile))
         future.firstUse = "unknown"
         try! JSONEncoder.archive.encode(future).write(to: Paths.storeFile, options: .atomic)

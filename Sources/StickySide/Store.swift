@@ -417,6 +417,27 @@ final class AppStore: ObservableObject {
         saveNow()
     }
 
+    // 同一份应用重新启动沿用原进度。复制出的新 .app 有独立文件标识；
+    // 跨版本替换通常是升级，不打断用户。仅记录本机元数据，不向应用包写文件。
+    func prepareGuide(bundle: URL = Bundle.main.bundleURL, defaults: UserDefaults = .standard,
+                      version: String = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") {
+        guard let info = try? FileManager.default.attributesOfItem(atPath: bundle.path),
+              let inode = info[.systemFileNumber] as? NSNumber,
+              let volume = try? bundle.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString else { return }
+        let key = "guide.install.v1"
+        let id = "\(volume)-\(inode)"
+        let previous = defaults.dictionary(forKey: key)
+        defaults.set(["id": id, "version": version], forKey: key)
+        guard previous?["id"] as? String != id,
+              previous == nil || previous?["version"] as? String == version else { return }
+        firstUse = .write
+    }
+
+    func restartGuide() {
+        firstUse = .write
+        saveNow()
+    }
+
     func dismissFirstUse() {
         firstUse = nil
         saveNow()

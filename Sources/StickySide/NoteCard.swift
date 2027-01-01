@@ -197,8 +197,6 @@ struct NoteCard: View {
     var canDesktopPin: Bool = true
 
     @StateObject private var hover = UIBox(false)
-    /// 指针停在「⋯」上时不触发卡片的单击（否则点菜单会连带打开详情页）
-    @StateObject private var menuHover = UIBox(false)
     /// 落下动画跑完的标记：只在挂载那一刻动画一次，滚动回来不重播。
     @State private var appeared = false
     /// 键盘焦点是否在「⋯」菜单上（P2-14）：Tab 到它时也要显形，不然键盘用户永远看不到它。
@@ -279,6 +277,11 @@ struct NoteCard: View {
                 .blendMode(.overlay)
         )
         .overlay(alignment: .topTrailing) { pinOverlay }
+        // 正文手势只挂在按钮下方，触控板或键盘触发时也不依赖上一次悬停。
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if note.isLocked { onUnlock() } else { onOpen() }
+        }
         .overlay(alignment: .topTrailing) { cornerCluster }
         .offset(y: (isNew && !appeared) ? -16 : (hovering ? -1.5 : 0))
         // 旋转轴钉在顶边：卡片像从顶部钉子处垂下来摆，而不是绕中心转。
@@ -295,11 +298,6 @@ struct NoteCard: View {
             return NoteDragPayload.provider(for: note.id)
         }
         .handCursor()
-        .onTapGesture {
-            guard !menuHover.value else { return }
-            // 锁着的便签点一下就是「解锁」，不是打开一个空的详情页
-            if note.isLocked { onUnlock() } else { onOpen() }
-        }
         .contextMenu { actions }
         .onAppear {
             if isNew && !RenderFlags.snapshot && !neat {
@@ -487,7 +485,7 @@ struct NoteCard: View {
         .padding(.top, 10)
     }
 
-    /// 右上角：收藏星常驻 + 桌面图钉常驻 + 悬停「⋯」。图钉钉在角外（pinOverlay），四者不重叠。
+    /// 右上角：收藏星常驻 + 桌面图钉常驻 + 更多操作「⋯」。图钉钉在角外（pinOverlay），四者不重叠。
     /// 桌面图钉与「⋯」不一样：它是设计 §5 审评 1 要求的第一入口，常驻可见，
     /// 锁定的便签也看得见（置灰 + 原因），所以不进 menuButton 的悬停门。
     private var cornerCluster: some View {
@@ -532,7 +530,7 @@ struct NoteCard: View {
         return "钉到桌面"
     }
 
-    /// 悬停才出现的「⋯」。一个入口装下所有操作，比在卡片角上排三四个图标更稳：
+    /// 悬停时强化的「⋯」。一个入口装下所有操作，比在卡片角上排三四个图标更稳：
     /// 便签高度不固定，图标一多就容易压到正文，也会把「纸」的感觉破坏掉。
     @ViewBuilder
     private var menuButton: some View {
@@ -542,12 +540,11 @@ struct NoteCard: View {
         } else {
             // 常驻渲染 + opacity 显隐：按钮一直在视图树里，键盘 Tab 才到得了它；
             // overlay 不占布局，常驻不顶走星标、不改变卡片布局，视觉与现版一致。
-            Menu { actions } label: { menuLabel }
-                .menuStyle(.borderlessButton).handCursor()
-                .menuIndicator(.hidden)
+            PaperMenu(items: cardItems) { menuLabel }
                 .fixedSize()
+                .measureWall(.cardTrigger)
                 .focused($menuFocused)
-                .opacity(hovering || menuFocused ? 1 : 0)
+                .opacity(hovering || menuFocused ? 1 : 0.65)
                 .accessibilityLabel("更多操作")
         }
     }
@@ -560,48 +557,56 @@ struct NoteCard: View {
             .background(Circle().fill(note.paper.ink.opacity(0.085)))
             .contentShape(Circle())
             .padding(9)
-            .onHover { menuHover.value = $0 }
             .help("更多操作")
     }
 
-    /// 悬停菜单与右键菜单共用同一份定义：两处内容一旦分叉，用户点右键会发现少了功能
-    @ViewBuilder
-    private var actions: some View {
-        Button("打开", action: onOpen)
-        Button(note.isPinned ? "取消置顶" : "置顶", action: onPin)
-        // 第二入口：与卡片常驻图钉同一动作、同一置灰规则（设计 §5 审评 1）。
-        // 图钉按钮是第一入口，菜单这项只是给习惯右键的人留的。
-        Button(isDesktopPinned ? "从桌面取下" : "钉到桌面", action: onToggleDesktopPin)
-            .disabled(!canDesktopPin && !isDesktopPinned)
-        Button(note.favorite ? "取消收藏" : "收藏", action: onFavorite)
+    // 两个入口共用动作与权限，只有右键保留系统菜单。
+    private var cardItems: [PaperItem] {
+        var result = [
+            PaperItem(title: "打开", icon: "arrow.up.right.square", action: onOpen),
+            PaperItem(title: note.isPinned ? "取消置顶" : "置顶", icon: "pin", action: onPin),
+            PaperItem(title: isDesktopPinned ? "从桌面取下" : "钉到桌面", icon: "macwindow",
+                      disabled: !canDesktopPin && !isDesktopPinned, action: onToggleDesktopPin),
+            PaperItem(title: note.favorite ? "取消收藏" : "收藏", icon: "star", action: onFavorite)
+        ]
         if walls.count > 1 {
-            Menu("移动到墙") {
-                ForEach(walls) { w in
-                    Button(w.name) { onMoveToWall(w.id) }
-                        .disabled(w.id == note.wallID)
+            result.append(PaperItem(title: "移动到墙", icon: "folder", children: walls.map { wall in
+                PaperItem(title: wall.name, icon: "folder", checked: wall.id == note.wallID,
+                          disabled: wall.id == note.wallID) { onMoveToWall(wall.id) }
+            }))
+        }
+        if note.isLocked {
+            result.append(PaperItem(title: "解锁…", icon: "lock.open", divider: true, action: onUnlock))
+            result.append(PaperItem(title: "取消锁定…", icon: "lock.slash", action: onRemoveLock))
+        } else {
+            if isTemporarilyUnlocked {
+                result.append(PaperItem(title: "取消锁定", icon: "lock.slash", divider: true, action: onRemoveLock))
+            }
+            if note.hasContent {
+                result.append(PaperItem(title: "锁定…", icon: "lock", disabled: !canLock,
+                                        divider: !isTemporarilyUnlocked, action: onLock))
+            }
+        }
+        result.append(PaperItem(title: "复制便签", icon: "doc.on.doc", disabled: note.isLocked || !note.hasContent) {
+            let r = NoteCopy.copy(note)
+            if r != .nothing { ToastCenter.shared.show(r.toast) }
+        })
+        result.append(PaperItem(title: "删除", icon: "trash", divider: true, destructive: true, action: onDelete))
+        return result
+    }
+
+    private var actions: some View {
+        ForEach(Array(cardItems.enumerated()), id: \.offset) { _, item in
+            if item.divider { Divider() }
+            if item.children.isEmpty {
+                Button(item.title, role: item.destructive ? .destructive : nil, action: item.action).disabled(item.disabled)
+            } else {
+                Menu(item.title) {
+                    ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in
+                        Button(child.title, action: child.action).disabled(child.disabled)
+                    }
                 }
             }
         }
-        Divider()
-        if note.isLocked {
-            Button("解锁…", action: onUnlock)
-            Button("取消锁定…", action: onRemoveLock)   // 永不置灰：不可用时点按给原因（C12）
-        } else if isTemporarilyUnlocked {
-            // 已临时解锁：不用再验身份，直接永久解锁
-            Button("取消锁定", action: onRemoveLock)
-            if note.hasContent {
-                Button("锁定…", action: onLock).disabled(!canLock)
-            }
-        } else if note.hasContent {
-            Button("锁定…", action: onLock).disabled(!canLock)
-        }
-        Button("复制便签") {
-            let r = NoteCopy.copy(note)
-            if r != .nothing { ToastCenter.shared.show(r.toast) }
-        }
-            .disabled(note.isLocked || !note.hasContent)
-        Divider()
-        Button("删除", role: .destructive, action: onDelete)
     }
-
 }

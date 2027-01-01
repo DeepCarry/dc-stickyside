@@ -51,16 +51,19 @@ struct SidebarView: View {
     /// 整个品牌头是一个真实菜单：切墙 + 新建墙。⌄ 不是装饰——
     /// 只有一个工作区还挂个切换箭头，那就是假控件（v7 的教训）。
     private var brandHeader: some View {
-        Menu {
-            ForEach(orderedWalls) { wall in
-                Button(wall.name) { selectWall(wall.id) }
+        PaperMenu(items: [
+            PaperItem(title: "全部便签", icon: "square.grid.2x2",
+                      checked: store.smartView == nil && store.selectedWallID == nil) { selectWall(nil) }
+        ] + orderedWalls.map { wall in
+            PaperItem(title: wall.name, icon: "folder", checked: store.smartView == nil && store.selectedWallID == wall.id) {
+                selectWall(wall.id)
             }
-            Divider()
-            Button("新建一面墙…") {
+        } + [
+            PaperItem(title: "新建一面墙…", icon: "plus", divider: true) {
                 ui.wallNameDraft = ""
                 ui.wallDialog = .create
             }
-        } label: {
+        ]) {
             HStack(spacing: 10) {
                 brandIcon
                 VStack(alignment: .leading, spacing: 1) {
@@ -80,9 +83,7 @@ struct SidebarView: View {
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .accessibilityLabel("切换便签墙")
         .measureWall(.brand)
         .padding(.bottom, 12)
     }

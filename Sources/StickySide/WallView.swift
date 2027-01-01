@@ -981,9 +981,10 @@ struct WallContent: View {
                 FilterChip(title: "筛选", symbol: "line.3.horizontal.decrease", active: active)
             }
             .buttonStyle(.plain).handCursor()
+            .measureWall(.filterTrigger)
             .help("按颜色、时间、状态筛选")
             .popover(isPresented: ui.bind(\.showFilterPopover), arrowEdge: .bottom) {
-                WallFilterPanel()
+                WallFilterPanel().coordinateSpace(name: "wallContent")
             }
         }
     }
@@ -1071,20 +1072,14 @@ struct WallContent: View {
         if RenderFlags.snapshot {
             FilterChip(title: store.sortMode.title, symbol: store.sortMode.symbol)
         } else {
-            Menu {
-                ForEach(SortMode.allCases) { m in
-                    Button {
-                        store.sortMode = m
-                    } label: {
-                        Label(m.title, systemImage: store.sortMode == m ? "checkmark" : m.symbol)
-                    }
+            PaperMenu(items: SortMode.allCases.map { mode in
+                PaperItem(title: mode.title, icon: mode.symbol, checked: mode == store.sortMode) {
+                    store.sortMode = mode
                 }
-            } label: {
+            }) {
                 FilterChip(title: store.sortMode.title, symbol: store.sortMode.symbol)
             }
-            .menuStyle(.borderlessButton).handCursor()
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .fixedSize().measureWall(.sortTrigger)
         }
     }
 
@@ -1572,23 +1567,17 @@ struct WallFilterPanel: View {
             ColorFilterPanel().environmentObject(store)
             HStack(alignment: .top, spacing: 12) {
                 filterField("时间") {
-                    Picker("时间", selection: store.bind(\.timeFilter)) {
-                        ForEach(TimeFilter.allCases) { Text($0.title).tag($0) }
-                    }
+                    PaperChoice(name: "时间", selection: store.bind(\.timeFilter), options: TimeFilter.allCases.map { ($0, $0.title) })
                 }
                 filterField("状态") {
-                    Picker("状态", selection: store.bind(\.statusFilter)) {
-                        ForEach(StatusFilter.allCases) { Text($0.title).tag($0) }
-                    }
+                    PaperChoice(name: "状态", selection: store.bind(\.statusFilter), options: StatusFilter.allCases.map { ($0, $0.title) })
                 }
                 if !store.allTags.isEmpty {
                     filterField("标签") {
-                        Picker("标签", selection: Binding(
+                        PaperChoice(name: "标签", selection: Binding(
                             get: { store.tagFilter ?? "" },
-                            set: { store.tagFilter = $0.isEmpty ? nil : $0 })) {
-                            Text("全部标签").tag("")
-                            ForEach(store.allTags, id: \.self) { Text($0).tag($0) }
-                        }
+                            set: { store.tagFilter = $0.isEmpty ? nil : $0 }),
+                            options: [("", "全部标签")] + store.allTags.map { ($0, $0) })
                     }
                 }
             }
@@ -1601,7 +1590,7 @@ struct WallFilterPanel: View {
     private func filterField<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.ui(T.metaSize, .medium)).foregroundStyle(T.textDim)
-            control().pickerStyle(.menu).labelsHidden().handCursor()
+            control()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
