@@ -1567,7 +1567,7 @@ struct WallFilterPanel: View {
             ColorFilterPanel().environmentObject(store)
             HStack(alignment: .top, spacing: 12) {
                 filterField("时间") {
-                    PaperChoice(name: "时间", selection: store.bind(\.timeFilter), options: TimeFilter.allCases.map { ($0, $0.title) })
+                    PaperChoice(name: "时间", selection: store.bind(\.timeFilter), options: TimeFilter.allCases.map { ($0, $0.title) }).measureWall(.timeChoice)
                 }
                 filterField("状态") {
                     PaperChoice(name: "状态", selection: store.bind(\.statusFilter), options: StatusFilter.allCases.map { ($0, $0.title) })

@@ -444,6 +444,7 @@ struct NoteDetailSheet: View {
             .font(.ui(T.captionSize, .medium))
             .foregroundStyle(draft.paper.ink)
             .frame(maxWidth: 80, alignment: .leading)
+            .measureWall(.desktopChoice)
             .accessibilityLabel("便签类型")
             .accessibilityValue(draft.tag)
             Spacer(minLength: 0)
@@ -986,6 +987,7 @@ struct SettingsSheet: View {
                                 selection: store.bind(\.edgeSide),
                                 options: EdgeSide.allCases.map { ($0, $0.title) }
                             )
+                            .measureWall(.dockChoice)
                             .disabled(!store.edgeEnabled)
                             .opacity(store.edgeEnabled ? 1 : 0.45)
                         }
@@ -1123,7 +1125,7 @@ struct SettingsSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             row("解锁有效期", subtitle: "解锁后多久自动重新上锁", showDivider: false) {
                 PaperChoice(name: "解锁有效期", selection: store.bind(\.unlockPolicy),
-                            options: UnlockPolicy.allCases.map { ($0, $0.title) }).fixedSize()
+                            options: UnlockPolicy.allCases.map { ($0, $0.title) }).fixedSize().measureWall(.policyChoice)
             }
             hint(store.unlockPolicy.hint, top: 0)
         }
@@ -1136,7 +1138,7 @@ struct SettingsSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             row("闲置自动重锁", subtitle: "没碰随手贴多久后，把本次解锁过的便签重新锁上", showDivider: false) {
                 PaperChoice(name: "闲置自动重锁", selection: store.bind(\.idleRelock),
-                            options: IdleRelockOption.allCases.map { ($0, $0.title) }).fixedSize()
+                            options: IdleRelockOption.allCases.map { ($0, $0.title) }).fixedSize().measureWall(.idleChoice)
             }
             .disabled(store.unlockPolicy != .session)
             .opacity(store.unlockPolicy == .session ? 1 : 0.45)

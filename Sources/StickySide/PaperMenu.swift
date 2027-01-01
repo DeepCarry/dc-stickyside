@@ -77,12 +77,12 @@ private struct PaperOptions: View {
                     }
                     .foregroundStyle(item.destructive ? Color.red : item.checked ? T.accent : T.text)
                     .padding(.horizontal, 10).frame(minHeight: 34)
-                    .background(active == index ? T.chipActive : item.checked ? T.accent.opacity(0.11) : Color.clear,
+                    .background(active == index ? (item.checked ? T.accent.opacity(0.16) : T.chipActive) : item.checked ? T.accent.opacity(0.11) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).focusable(false).handCursor()
-                .disabled(item.disabled).opacity(item.disabled ? 0.45 : 1)
+                .disabled(item.disabled).opacity(item.disabled && !item.checked ? 0.55 : 1)
                 .accessibilityAddTraits(item.checked ? .isSelected : [])
                 .help(item.title).id(index)
                 .onHover { inside in
@@ -97,9 +97,9 @@ private struct PaperOptions: View {
         ScrollViewReader { proxy in
             ViewThatFits(in: .vertical) {
                 list.fixedSize(horizontal: false, vertical: true)
-                ScrollView { list }.frame(height: 304)
+                ScrollView { list }.frame(height: 320)
             }
-            .frame(width: 204).frame(maxHeight: 304).fixedSize(horizontal: false, vertical: true)
+            .frame(width: 204).frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
             .padding(8).background(T.float)
             .focusable().focusEffectDisabled().focused($focused)
             .onAppear {
@@ -145,6 +145,5 @@ struct PaperChoice<Value: Hashable>: View {
             .background(T.chipActive, in: RoundedRectangle(cornerRadius: 8))
         }
         .accessibilityLabel(name).accessibilityValue(title)
-        .measureWall(name == "停靠在" ? .dockChoice : name == "时间" ? .timeChoice : .otherChoice)
     }
 }

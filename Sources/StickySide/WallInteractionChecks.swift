@@ -4,7 +4,7 @@ import SwiftUI
 // 仅在界面验收进程收集 SwiftUI 最终布局，坐标以窗口内容左上为原点。
 enum WallRegion: String {
     case capturePin, detailTags, notchRow, scaleValue, detailActions, detailClose, captureActions, captureClose, searchPanel
-    case replay, cardTrigger, sortTrigger, dockChoice, timeChoice, otherChoice, filterTrigger
+    case replay, cardTrigger, sortTrigger, dockChoice, timeChoice, policyChoice, idleChoice, desktopChoice, filterTrigger
     case heading, filters, guide, composer, brand, dismiss, browse, search
 }
 
@@ -335,6 +335,31 @@ enum WallInteractionChecks {
             click(panel, 60, 24)
             check(store.edgeSide == .left && !panel.isVisible, "停靠方向选择生效")
             shot(w, "menu-left.png")
+        }
+        tap(.policyChoice)
+        if let panel = popup("policy") {
+            click(panel, 60, 24)
+            check(store.unlockPolicy == .session && !panel.isVisible, "本次运行启用闲置重锁")
+        }
+        tap(.idleChoice)
+        if let panel = popup("idle") {
+            click(panel, 60, 100)
+            check(store.idleRelock == .minutes60 && !panel.isVisible, "闲置重锁改为一小时")
+            shot(w, "menu-security.png")
+        }
+        if let note = store.notes.first {
+            w.contentView = NSHostingView(rootView: NoteDetailSheet(note: note, onClose: {}, liveSave: true)
+                .environmentObject(store).coordinateSpace(name: "wallContent"))
+            w.setContentSize(NSSize(width: 320, height: 210))
+            w.center()
+            pump(0.5)
+            shot(w, "menu-desktop.png")
+            tap(.desktopChoice)
+            if let panel = popup("tags") {
+                click(panel, 70, 100)
+                check(store.notes.first?.tag == "待办" && !panel.isVisible, "桌面类型切换写回")
+                shot(w, "menu-tagged.png")
+            }
         }
         settings(nil)
         shot(w, "menu-replay.png")
