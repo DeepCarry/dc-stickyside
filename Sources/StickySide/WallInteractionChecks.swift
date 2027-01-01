@@ -352,20 +352,20 @@ enum WallInteractionChecks {
             tap(.desktopChoice)
             if let panel = popup("tags") {
                 click(panel, 70, 100)
-                check(store.notes.first?.tag == "待办" && !panel.isVisible, "桌面类型切换写回")
+                check(store.notes.first?.tag == "待办" && store.notes.first?.text == "- [ ] QA-first" && !panel.isVisible, "桌面类型切换写回")
                 shot(w, "menu-tagged.png")
             }
         }
         settings(nil)
         shot(w, "menu-replay.png")
         tap(.replay)
-        check(closed && store.firstUse == .write && store.notes.first?.text == "QA-first", "点重新体验关闭设置并保留便签")
+        check(closed && store.firstUse == .write && store.notes.first?.text == "- [ ] QA-first", "点重新体验关闭设置并保留便签")
         store.dismissFirstUse()
         var future = try! JSONDecoder.archive.decode(Archive.self, from: Data(contentsOf: Paths.storeFile))
         future.firstUse = "unknown"
         try! JSONEncoder.archive.encode(future).write(to: Paths.storeFile, options: .atomic)
         let newer = AppStore()
-        check(newer.firstUse == nil && newer.notes.first?.text == "QA-first", "未知引导阶段不损坏存档")
+        check(newer.firstUse == nil && newer.notes.first?.text == "- [ ] QA-first", "未知引导阶段不损坏存档")
         pump(0.6)
         Paths.overrideRoot = base.appendingPathComponent("skip")
         let skip = AppStore()
