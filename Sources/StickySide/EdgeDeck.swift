@@ -387,6 +387,7 @@ final class EdgeDeckController {
         model.draft = note.text
         model.flashSaved = false
         model.phase = .pull(id)
+        store.didPullFromEdge(id)
         // v0.9.15：边缘窗口不再注册手型光标（floating 面板 + 窗口动画 + 视图树重建
         // 会和系统光标管理反复打架，修复多轮仍偶发闪烁），这里保持系统默认光标。
         reposition(animated: true)

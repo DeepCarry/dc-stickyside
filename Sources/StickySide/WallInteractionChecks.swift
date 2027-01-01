@@ -38,6 +38,98 @@ enum WallInteractionChecks {
         pump(0.4)
     }
 
+    static func firstUse() -> Never {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.regular)
+        NSApp.finishLaunching()
+        var failures = 0
+        func check(_ ok: Bool, _ name: String) {
+            print(ok ? "✓" : "✗", name)
+            if !ok { failures += 1 }
+        }
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
+        let missing = VaultManager.resolve(storedPath: "/missing", storedRootExists: false, legacyStoreExists: true)
+        check(missing == .needsChoice(.storedMissing), "仓库丢失不回落到旧仓库")
+        check(VaultManager.resolve(storedPath: nil, storedRootExists: false, legacyStoreExists: true)
+              == .use(Paths.legacySupport), "旧用户沿用原仓库")
+        var selected: URL?
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+                         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        w.contentView = NSHostingView(rootView: VaultChooserView(localBase: base, onSelect: { selected = $0 }))
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        pump(0.7)
+        check(shot(w, "welcome.png") > 0, "欢迎页")
+        click(w, 240, 233)
+        guard let vault = selected else { print("✗ 未选中本地仓库"); exit(1) }
+        check(vault.lastPathComponent == "StickySide", "直接开始创建本地仓库")
+        check((try? VaultManager.createLocalVault(in: base)) == nil, "同名目录不覆盖")
+        Paths.overrideRoot = vault
+        let store = AppStore()
+        let edge = EdgeDeckController.shared
+        edge.attach(store: store)
+        let host = NSHostingView(rootView: WallView().environmentObject(store))
+        host.sizingOptions = []
+        w.contentView = host
+        w.setContentSize(NSSize(width: 1100, height: 760))
+        AppContext.shared.wallWindow = w
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        pump(0.9)
+        check(store.notes.isEmpty && store.firstUse == .write, "空仓库无示例")
+        check(store.add(text: " ", paper: .blue, tag: "") == nil && store.firstUse == .write, "空白不推进")
+        shot(w, "write.png")
+        click(w, 330, 231)
+        (w.firstResponder as? NSTextView)?.insertText("QA-first", replacementRange: NSRange(location: NSNotFound, length: 0))
+        pump(0.3)
+        click(w, 1024, 346)
+        pump(0.7)
+        shot(w, "retrieve.png")
+        check(store.notes.first?.text == "QA-first" && AppStore().firstUse == .retrieve, "墙上录入并持久化进度")
+        store.didPullFromEdge(UUID())
+        check(store.firstUse == .retrieve, "无效便签不推进")
+        edge.model.phase = .fan
+        edge.reposition(animated: false)
+        pump(0.4)
+        if let panel = NSApp.windows.first(where: { $0.isVisible && $0.level == .floating }) {
+            shot(panel, "fan.png")
+            click(panel, panel.frame.width / 2, panel.frame.height / 2)
+            pump(0.6)
+            shot(panel, "pull.png")
+            check(edge.model.draft == "QA-first" && edge.model.phase.isPull, "点开边缘便签并读回原文")
+        } else { check(false, "边缘窗口出现") }
+        check(AppStore().firstUse == .finished, "真实取回后完成")
+        shot(w, "finished.png")
+        edge.collapse()
+        w.setContentSize(NSSize(width: 720, height: 480))
+        w.appearance = NSAppearance(named: .darkAqua)
+        pump(0.6)
+        check(w.contentView?.bounds.size == NSSize(width: 720, height: 480), "最小窗口尺寸")
+        shot(w, "compact.png")
+        store.dismissFirstUse()
+        let old = AppStore()
+        check(old.firstUse == nil && old.notes.first?.text == "QA-first", "无进度字段的仓库保留数据且不重放")
+        var future = try! JSONDecoder.archive.decode(Archive.self, from: Data(contentsOf: Paths.storeFile))
+        future.firstUse = "unknown"
+        try! JSONEncoder.archive.encode(future).write(to: Paths.storeFile, options: .atomic)
+        let newer = AppStore()
+        check(newer.firstUse == nil && newer.notes.first?.text == "QA-first", "未知引导阶段不损坏存档")
+        pump(0.6)
+        Paths.overrideRoot = base.appendingPathComponent("skip")
+        let skip = AppStore()
+        w.appearance = NSAppearance(named: .aqua)
+        w.setContentSize(NSSize(width: 1100, height: 650))
+        w.contentView = NSHostingView(rootView: WallView().environmentObject(skip))
+        pump(0.7)
+        click(w, 1042, 153)
+        check(skip.firstUse == nil && AppStore().firstUse == nil && skip.notes.isEmpty, "点击跳过后重读不再提示")
+        pump(0.5)
+        try? FileManager.default.removeItem(at: base)
+        exit(failures == 0 ? 0 : 1)
+    }
+
     static func run(capture: Bool) -> Never {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(capture ? .accessory : .regular)

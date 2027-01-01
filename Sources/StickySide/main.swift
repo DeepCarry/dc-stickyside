@@ -460,6 +460,7 @@ if args.contains("--notchtest") {
 
 // 调试：把捕获面板显示几秒，供外部截屏取证（不落任何数据）
 // 调试：把捕获面板显示 5 秒，供外部截屏取证（不落任何数据）
+if args.contains("--firstusetest") { MainActor.assumeIsolated { WallInteractionChecks.firstUse() } }
 if args.contains("--wallclicktest") || args.contains("--captureclicktest") {
     MainActor.assumeIsolated { WallInteractionChecks.run(capture: args.contains("--captureclicktest")) }
 }

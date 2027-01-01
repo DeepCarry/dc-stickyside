@@ -258,6 +258,12 @@ struct WallContent: View {
                 titleRow
                 filterRow
                 if !ui.browsing {
+                    if let step = store.firstUse {
+                        FirstUseStrip(step: step) {
+                            ui.focusComposerToken += 1
+                            pulseComposer()
+                        }
+                    }
                     composer
                     capsulesRow
                 }

@@ -64,3 +64,11 @@ Swift Package（swift-tools 5.9）可执行目标，SwiftUI + AppKit，零第三
 上述受限用途需要 DeepCarry 的书面商业授权，细则见 [LICENSE-CLARIFICATIONS.md](LICENSE-CLARIFICATIONS.md)，可通过 https://deepcarry.io 联系。
 
 StickySide is source-available software under the PolyForm Shield License 1.0.0. Personal and internal use — including use at work — is free. You may not use the software or works based on it to provide a product or service that competes with StickySide, including selling, rebranding, or charging for distribution; competing products are covered whether they are free or paid. Names, logos, and icons are not licensed. See `LICENSE` and `LICENSE-CLARIFICATIONS.md` for details.
+
+## 第一次使用
+
+在新 Mac 上点「开始使用」，随手贴会在 `~/Library/Application Support/StickySide` 新建本地仓库。要自选存放位置可点「选择其他位置」。有旧数据时请打开原仓库。找不到上次的仓库时，先检查移动硬盘或原文件夹的位置。
+
+在便签墙写一句话，点「记下来」，再把鼠标移到屏幕右边的彩色细条上，点开便签即可编辑或复制。可以随时跳过提示。新仓库不再添加示例，已有便签保持原样。引导进度只存于当前仓库。
+
+在独立 macOS 测试桌面上运行打包程序的 `--firstusetest` 可验证欢迎页、临时仓库、输入、边缘取回和进度兼容性。测试会在当前目录生成窗口截图。
