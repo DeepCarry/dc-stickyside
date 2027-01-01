@@ -209,8 +209,15 @@ struct WallContent: View {
     var body: some View {
         HStack(spacing: 0) {
             if !ui.browsing { SidebarView(ui: ui) }
-            mainArea
+            if scrolls {
+                GeometryReader { size in
+                    mainArea(compact: size.size.height < 580, narrow: size.size.width < 620)
+                }
+            } else {
+                mainArea(compact: false, narrow: false)
+            }
         }
+        .coordinateSpace(name: "wallContent")
         .overlay(alignment: .top) {
             if ui.showSearch {
                 SearchPalette(ui: ui)
@@ -250,26 +257,29 @@ struct WallContent: View {
 
     // MARK: 主区
 
-    /// 顶部固定区（标题行 + 筛选行 + 英雄纸 + 胶囊）+ 下面滚动的便签区。
+    /// 紧凑高度下把最近便签放入滚动区，附图操作期间暂收引导，给编辑器留空间。
     /// 点阵底铺在整个主区、固定不动：卡片滚过它，墙还是那面墙。
-    private var mainArea: some View {
+    private func mainArea(compact: Bool, narrow: Bool) -> some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                titleRow
+            // 区域间距只在此处定义。引导出现与移除共用同一条规则。
+            VStack(spacing: T.gap) {
+                titleRow(narrow: narrow)
                 filterRow
                 if !ui.browsing {
-                    if let step = store.firstUse {
+                    if let step = store.firstUse, !compact || ui.draftImage == nil {
                         FirstUseStrip(step: step) {
                             ui.focusComposerToken += 1
                             pulseComposer()
                         }
                     }
-                    composer
-                    capsulesRow
+                    VStack(spacing: 0) {
+                        composer(editorHeight: compact ? 48 : 96)
+                        if !compact { capsulesRow }
+                    }
                 }
             }
-            .padding(.horizontal, 26)
-            .padding(.top, 16)
+            .padding(.horizontal, 24)
+            .padding(.top, T.gap)
             .padding(.bottom, 12)
             .overlay(alignment: .bottom) {
                 Rectangle().fill(T.line).frame(height: 1)
@@ -277,13 +287,16 @@ struct WallContent: View {
 
             if scrolls {
                 ScrollView(.vertical, showsIndicators: false) {
+                    if compact && !ui.browsing {
+                        capsulesRow.padding(.horizontal, 24)
+                    }
                     notesArea
-                        .padding(.horizontal, 26)
+                        .padding(.horizontal, 24)
                         .padding(.bottom, 40)
                 }
             } else {
                 notesArea
-                    .padding(.horizontal, 26)
+                    .padding(.horizontal, 24)
                     .padding(.bottom, 40)
             }
         }
@@ -434,15 +447,21 @@ struct WallContent: View {
     /// 搜索不是一个常驻输入框：点一下开 ⌘K 浮层（ChatGPT 的做法），平时不占地方。
     /// 工具栏「新建便签」按钮已在 0.3.8 删掉（B 方案）：它只聚焦、不创建，与「记下来」重复；
     /// 入口剩英雄纸与 ⌥Space 两个。
-    private var titleRow: some View {
-        HStack(alignment: .bottom, spacing: 14) {
+    private func titleRow(narrow: Bool) -> some View {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(currentViewName)
                     .font(.ui(21, .bold))
+                    .lineLimit(1)
+                    .help(currentViewName)
                     .foregroundStyle(T.text)
-                Text(currentViewSubtitle)
-                    .font(.ui(T.auxSize))
-                    .foregroundStyle(T.textDim)
+                if !narrow {
+                    Text(currentViewSubtitle)
+                        .font(.ui(T.auxSize))
+                        .foregroundStyle(T.textDim)
+                        .lineLimit(1)
+                        .help(currentViewSubtitle)
+                }
             }
             Spacer(minLength: 12)
             Button {
@@ -466,31 +485,35 @@ struct WallContent: View {
                     .frame(height: 30)
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).handCursor().foregroundStyle(T.textDim)
-            searchButton
+            .fixedSize()
+            .measureWall(.browse)
+            searchButton(narrow: narrow).measureWall(.search)
         }
-        .padding(.bottom, 14)
+        .measureWall(.heading)
     }
 
     /// 看着像输入框、实际是按钮：点它开搜索浮层。不是假控件——它真的能点、真的会开。
-    private var searchButton: some View {
+    private func searchButton(narrow: Bool) -> some View {
         Button { ui.showSearch = true } label: {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.icon(11))
-                    .foregroundStyle(T.textFaint)
+                    .foregroundStyle(T.textDim)
                 Text("搜索便签")
                     .font(.ui(T.auxSize))
-                    .foregroundStyle(T.textFaint)
-                Spacer(minLength: 8)
-                Text("⌘F")
-                    .font(.ui(T.captionSize, .medium))
-                    .foregroundStyle(T.textFaint)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(T.inset))
+                    .foregroundStyle(T.textDim)
+                if !narrow {
+                    Spacer(minLength: 8)
+                    Text("⌘F")
+                        .font(.ui(T.captionSize, .medium))
+                        .foregroundStyle(T.textDim)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(T.inset))
+                }
             }
             .padding(.horizontal, 12)
-            .frame(width: 210, height: 30)
+            .frame(width: narrow ? 132 : 210, height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .fill(T.inset)
@@ -545,7 +568,7 @@ struct WallContent: View {
 
     // MARK: 输入区
 
-    private var composer: some View {
+    private func composer(editorHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 if RenderFlags.snapshot {
@@ -553,16 +576,16 @@ struct WallContent: View {
                         Text(ui.tag == "待办"
                              ? "每行一条待办，保存后自动变成可勾选项"
                              : "写下你的下一个灵感…")
-                            .font(.ui(15))
-                            .foregroundStyle(ui.paper.ink.opacity(0.38))
+                            .font(.ui(T.bodySize))
+                            .foregroundStyle(ui.paper.ink.opacity(T.paperHintAlpha))
                             // 与 TextEditor 的文字起点对齐，否则光标压在占位字上
                             .offset(x: EditorMetrics.textOrigin.width, y: EditorMetrics.textOrigin.height)
                     }
                     Text(ui.draft)
-                        .font(.ui(15))
+                        .font(.ui(T.bodySize))
                         .foregroundStyle(ui.paper.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 96, alignment: .topLeading)
+                        .frame(height: editorHeight, alignment: .topLeading)
                 } else {
                     // 占位是常驻子视图：ZStack 的孩子数量恒定，TextEditor 的结构身份
                     // 不会因为「提示显/隐」而变化，输入法组合态也不会被重建。
@@ -570,15 +593,15 @@ struct WallContent: View {
                         text: ui.tag == "待办"
                               ? "每行一条待办，保存后自动变成可勾选项"
                               : "写下你的下一个灵感…",
-                        color: ui.paper.ink.opacity(0.38),
-                        fontSize: 15)
-                        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96,
+                        color: ui.paper.ink.opacity(T.paperHintAlpha),
+                        fontSize: T.bodySize)
+                        .frame(maxWidth: .infinity, minHeight: editorHeight, maxHeight: editorHeight,
                                alignment: .topLeading)
                         .allowsHitTesting(false)
-                    PlainTextEditor(text: ui.bind(\.draft), fontSize: 15,
+                    PlainTextEditor(text: ui.bind(\.draft), fontSize: T.bodySize,
                                     ink: ui.paper.ink, focusOnAppear: true,
                                     focusToken: ui.focusComposerToken, textViewRef: composerText)
-                        .frame(height: 96)
+                        .frame(height: editorHeight)
                 }
             }
 
@@ -590,7 +613,7 @@ struct WallContent: View {
                     Image(nsImage: img)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: 72, height: 72)
+                        .frame(width: editorHeight < 96 ? 44 : 72, height: editorHeight < 96 ? 44 : 72)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -617,7 +640,7 @@ struct WallContent: View {
                             .foregroundStyle(ui.paper.ink.opacity(0.78))
                         Text("会和文字一起添加到墙上")
                             .font(.ui(T.captionSize))
-                            .foregroundStyle(ui.paper.ink.opacity(0.45))
+                            .foregroundStyle(ui.paper.ink.opacity(T.paperHintAlpha))
                     }
                     Spacer(minLength: 0)
                 }
@@ -630,9 +653,9 @@ struct WallContent: View {
                     paperTrack
                     tagChips
                     Spacer(minLength: 0)
-                    Text("⌥ Space 随时记 · 自动保存")
+                    Text("\(store.hotkeys.newNote.display) 随手记")
                         .font(.ui(T.captionSize))
-                        .foregroundStyle(ui.paper.ink.opacity(0.34))
+                        .foregroundStyle(ui.paper.ink.opacity(T.paperHintAlpha))
                         .fixedSize()
                     composerSaveControls
                 }
@@ -690,7 +713,7 @@ struct WallContent: View {
             }
             return true
         }
-        .padding(.top, 16)
+        .measureWall(.composer)
     }
 
     /// 刚捕捉的胶囊：从任何入口（⌥ Space / 边缘 / 刘海 / 英雄纸）新添的便签，
@@ -706,9 +729,9 @@ struct WallContent: View {
                         ForEach(caps) { note in
                             capsule(note)
                         }
-                        Text("刚捕捉的便签，点开继续写")
+                        Text("点开最近的便签继续写")
                             .font(.ui(T.auxSize))
-                            .foregroundStyle(T.textFaint)
+                            .foregroundStyle(T.textDim)
                             .padding(.leading, 4)
                     }
                 }
@@ -763,7 +786,7 @@ struct WallContent: View {
             TemporaryButton(enabled: $ui.temporary, paper: ui.paper)
             Text("⌘ ↩")
                 .font(.ui(T.captionSize))
-                .foregroundStyle(ui.paper.ink.opacity(0.34))
+                .foregroundStyle(ui.paper.ink.opacity(T.paperHintAlpha))
             // 输入法组字期间 draft 仍是旧值，提交时由 commitDraft 读取编辑器并判断空态。
             Button(action: commitDraft) {
                 Text("记下来")
@@ -783,9 +806,9 @@ struct WallContent: View {
                     Text(t)
                         .font(.ui(T.metaSize))
                         .foregroundStyle(ui.tag == t ? ui.paper.ink.opacity(0.85)
-                                                     : ui.paper.ink.opacity(0.40))
+                                                     : ui.paper.ink.opacity(T.paperHintAlpha))
                         .padding(.horizontal, 8)
-                        .frame(height: 22)
+                        .frame(minHeight: 24)
                         .background(
                             Capsule().fill(ui.tag == t ? ui.paper.ink.opacity(0.11) : Color.clear)
                         )
@@ -857,7 +880,7 @@ struct WallContent: View {
                 }
             }
         }
-        .padding(.top, 14)
+        .measureWall(.filters)
     }
 
     private var contentFilterChips: some View {
@@ -1149,7 +1172,9 @@ struct WallContent: View {
     private var notesArea: some View {
         let notes = store.visibleNotes
         if notes.isEmpty {
-            emptyState
+            if ui.browsing || store.firstUse != .write || store.hasActiveFilters || store.smartView != nil || !store.searchText.isEmpty {
+                emptyState
+            }
         } else if store.viewMode == .list {
             // 列表是用来扫的：紧凑行、无旋转、无拖拽重排。
             LazyVStack(spacing: 8) {
@@ -1360,7 +1385,7 @@ struct WallContent: View {
                 .foregroundStyle(T.textDim)
             Text(subtitle)
                 .font(.ui(T.auxSize))
-                .foregroundStyle(T.textFaint)
+                .foregroundStyle(T.textDim)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             if showEdgeButton {
@@ -1378,7 +1403,7 @@ struct WallContent: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 70)
+        .padding(.vertical, 36)
     }
 
     // MARK: Toast
@@ -1500,6 +1525,7 @@ struct WallContent: View {
                 ToastCenter.shared.show("图片保存失败，只保存了文字")
             }
         }
+        let firstNote = store.firstUse == .write
         withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
             store.add(text: text, paper: ui.paper, tag: ui.tag, image: image, temporary: ui.temporary)
         }
@@ -1509,7 +1535,8 @@ struct WallContent: View {
         // 那一帧没来之前旧文还在，下次组字提交会把它复活（P0-8）。
         if let tv, !tv.string.isEmpty, !tv.hasMarkedText() { tv.string = "" }
         withAnimation(.easeOut(duration: 0.15)) { ui.draftImage = nil }
-        ToastCenter.shared.show("已记下来")
+        // 首张便签已有持久的成功提示，勿再遮住窄窗口下方的便签。
+        if !firstNote { ToastCenter.shared.show("已记下来") }
         // 点按钮那一下焦点可能已不在纸上：把焦点抢回来，用户才能接着写。
         ui.focusComposerToken += 1
     }

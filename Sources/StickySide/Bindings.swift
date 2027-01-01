@@ -66,16 +66,18 @@ struct EditorPlaceholder: NSViewRepresentable {
     let text: String
     let color: Color
     let fontSize: CGFloat
+    // 缩放是桥接视图的输入。只在 updateNSView 内读全局值会漏掉纯字号变化。
+    private let scale = FontScale.current
 
     func makeNSView(context: Context) -> EditorPlaceholderView {
         let v = EditorPlaceholderView()
-        v.configure(text: text, color: color, fontSize: fontSize)
+        v.configure(text: text, color: color, fontSize: fontSize * scale)
         return v
     }
 
     func updateNSView(_ v: EditorPlaceholderView, context: Context) {
-        // 只在标签/纸色真的变了时被 SwiftUI 调用；打字期间一次都不会来
-        v.configure(text: text, color: color, fontSize: fontSize)
+        // 只在标签、纸色或缩放真的变了时被 SwiftUI 调用；打字期间一次都不会来
+        v.configure(text: text, color: color, fontSize: fontSize * scale)
     }
 
     static func dismantleNSView(_ v: EditorPlaceholderView, coordinator: ()) {
@@ -120,7 +122,7 @@ final class EditorPlaceholderView: NSView {
 
     private var placeholder = ""
     private var ink = NSColor.placeholderTextColor
-    private var font = AppFont.pingFang(size: 15 * FontScale.current, weight: .regular)
+    private(set) var font = AppFont.pingFang(size: 15 * FontScale.current, weight: .regular)
     private weak var textView: NSTextView?
     /// 只读给自检用：`--imetest` 会验证组合输入时它确实翻成 true
     private(set) var hasContent = false
@@ -128,7 +130,7 @@ final class EditorPlaceholderView: NSView {
     func configure(text: String, color: Color, fontSize: CGFloat) {
         placeholder = text
         ink = NSColor(color)
-        font = AppFont.pingFang(size: fontSize * FontScale.current, weight: .regular)
+        font = AppFont.pingFang(size: fontSize, weight: .regular)
         needsDisplay = true
         refresh()
     }
@@ -214,6 +216,8 @@ final class TextViewRef: ObservableObject {
 struct PlainTextEditor: NSViewRepresentable {
     @Binding var text: String
     let fontSize: CGFloat
+    // 缩放是桥接视图的输入。只在 updateNSView 内读全局值会漏掉纯字号变化。
+    private let scale = FontScale.current
     let ink: Color
     var focusOnAppear = false
     var showsVerticalScroller = false
@@ -262,7 +266,7 @@ struct PlainTextEditor: NSViewRepresentable {
         tv.minSize = NSSize(width: 0, height: 0)
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
                             height: CGFloat.greatestFiniteMagnitude)
-        tv.font = AppFont.pingFang(size: fontSize * FontScale.current, weight: .regular)
+        tv.font = AppFont.pingFang(size: fontSize * scale, weight: .regular)
         tv.textColor = NSColor(ink)
         tv.string = text
         tv.delegate = context.coordinator
@@ -281,7 +285,7 @@ struct PlainTextEditor: NSViewRepresentable {
         let coord = context.coordinator
         coord.binding = $text
 
-        let font = AppFont.pingFang(size: fontSize * FontScale.current, weight: .regular)
+        let font = AppFont.pingFang(size: fontSize * scale, weight: .regular)
         if tv.font != font { tv.font = font }
         let color = NSColor(ink)
         if tv.textColor != color { tv.textColor = color }

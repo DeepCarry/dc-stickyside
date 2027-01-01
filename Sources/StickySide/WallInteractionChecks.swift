@@ -1,6 +1,30 @@
 import AppKit
 import SwiftUI
 
+// 仅在首用验收进程收集 SwiftUI 最终布局，坐标以窗口内容左上为原点。
+enum WallRegion: String {
+    case heading, filters, guide, composer, brand, dismiss, browse, search
+}
+
+@MainActor
+enum WallFrames {
+    static var enabled = false
+    static var frames: [WallRegion: CGRect] = [:]
+}
+
+extension View {
+    @MainActor @ViewBuilder
+    func measureWall(_ region: WallRegion) -> some View {
+        if WallFrames.enabled {
+            onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wallContent")) } action: { rect in
+                WallFrames.frames[region] = rect
+            }
+        } else {
+            self
+        }
+    }
+}
+
 @MainActor
 enum WallInteractionChecks {
     // Capture this process's live window, including AppKit editors, without recording other apps.
@@ -47,6 +71,53 @@ enum WallInteractionChecks {
             print(ok ? "✓" : "✗", name)
             if !ok { failures += 1 }
         }
+        WallFrames.enabled = true
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
+                         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        func tap(_ region: WallRegion) {
+            guard let rect = WallFrames.frames[region] else { check(false, "缺少 " + region.rawValue); return }
+            click(w, rect.midX, rect.midY)
+        }
+        func verifyFonts(_ size: CGFloat) {
+            func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? {
+                if let result = view as? V { return result }
+                for child in view.subviews {
+                    if let result = find(type, in: child) { return result }
+                }
+                return nil
+            }
+            guard let content = w.contentView,
+                  let editor = find(PlainTextScrollView.self, in: content)?.documentView as? NSTextView,
+                  let placeholder = find(EditorPlaceholderView.self, in: content) else {
+                check(false, "找不到编辑器或占位文字"); return
+            }
+            check(editor.font?.pointSize == size && placeholder.font.pointSize == size,
+                  "编辑器和占位文字均为 \(size) pt")
+        }
+        func audit(_ name: String, guide: Bool = true) {
+            let frames = WallFrames.frames
+            guard let heading = frames[.heading], let filters = frames[.filters],
+                  let composer = frames[.composer], let brand = frames[.brand] else {
+                check(false, "缺少布局测量 " + name); return
+            }
+            var rows = [heading, filters]
+            if guide {
+                guard let strip = frames[.guide] else { check(false, "缺少引导条"); return }
+                rows.append(strip)
+            }
+            rows.append(composer)
+            let gaps = zip(rows, rows.dropFirst()).map { $1.minY - $0.maxY }
+            print(name, "gaps", gaps, "brand", brand, "composer", composer)
+            check(gaps.allSatisfy { abs($0 - 16) <= 1 }, name + " 相邻区域间隔 16pt")
+            check(rows.allSatisfy { abs($0.minX - composer.minX) <= 1 && abs($0.maxX - composer.maxX) <= 1 },
+                  name + " 主列左右对齐")
+            if let browse = frames[.browse], let search = frames[.search] {
+                check(abs(search.midY - browse.midY) <= 1, name + " 搜索与浏览居中")
+            } else { check(false, "缺少标题操作测量") }
+            check(heading.minY >= 0 && composer.maxY <= (w.contentView?.bounds.height ?? 0) - 12,
+                  name + " 标题和编辑区未超出窗口")
+            check(brand.height <= 56 && brand.height >= 28, name + " 侧栏品牌头高度")
+        }
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try! FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
         let missing = VaultManager.resolve(storedPath: "/missing", storedRootExists: false, legacyStoreExists: true)
@@ -54,8 +125,6 @@ enum WallInteractionChecks {
         check(VaultManager.resolve(storedPath: nil, storedRootExists: false, legacyStoreExists: true)
               == .use(Paths.legacySupport), "旧用户沿用原仓库")
         var selected: URL?
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
-                         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         w.contentView = NSHostingView(rootView: VaultChooserView(localBase: base, onSelect: { selected = $0 }))
         w.center()
         w.makeKeyAndOrderFront(nil)
@@ -80,13 +149,34 @@ enum WallInteractionChecks {
         pump(0.9)
         check(store.notes.isEmpty && store.firstUse == .write, "空仓库无示例")
         check(store.add(text: " ", paper: .blue, tag: "") == nil && store.firstUse == .write, "空白不推进")
-        shot(w, "write.png")
-        click(w, 330, 231)
+        audit("write")
+        check(shot(w, "write.png") > 0, "首屏截图")
+        w.setContentSize(NSSize(width: 720, height: 480))
+        store.fontScale = 1.30
+        pump(0.6)
+        audit("large")
+        verifyFonts(19.5)
+        check(shot(w, "large.png") > 0, "窄屏大字截图")
+        for width in [835, 836, 837] {
+            w.setContentSize(NSSize(width: width, height: 580))
+            pump(0.25)
+            audit("breakpoint-\(width)")
+        }
+        store.fontScale = 1
+        w.setContentSize(NSSize(width: 1100, height: 650))
+        pump(0.6)
+        verifyFonts(15)
+        tap(.composer)
+        check(w.firstResponder is NSTextView, "点击输入区获得焦点")
         (w.firstResponder as? NSTextView)?.insertText("QA-first", replacementRange: NSRange(location: NSNotFound, length: 0))
         pump(0.3)
-        click(w, 1024, 346)
+        // ViewThatFits 会预排版未展示的备选行。按可见纸张右下角定位固定的提交按钮。
+        if let paper = WallFrames.frames[.composer] {
+            click(w, paper.maxX - 48, paper.maxY - 31)
+        } else { check(false, "提交时缺少编辑区") }
         pump(0.7)
-        shot(w, "retrieve.png")
+        audit("retrieve")
+        check(shot(w, "retrieve.png") > 0, "retrieve 截图")
         check(store.notes.first?.text == "QA-first" && AppStore().firstUse == .retrieve, "墙上录入并持久化进度")
         store.didPullFromEdge(UUID())
         check(store.firstUse == .retrieve, "无效便签不推进")
@@ -101,13 +191,15 @@ enum WallInteractionChecks {
             check(edge.model.draft == "QA-first" && edge.model.phase.isPull, "点开边缘便签并读回原文")
         } else { check(false, "边缘窗口出现") }
         check(AppStore().firstUse == .finished, "真实取回后完成")
-        shot(w, "finished.png")
+        audit("finished")
+        check(shot(w, "finished.png") > 0, "finished 截图")
         edge.collapse()
         w.setContentSize(NSSize(width: 720, height: 480))
         w.appearance = NSAppearance(named: .darkAqua)
         pump(0.6)
         check(w.contentView?.bounds.size == NSSize(width: 720, height: 480), "最小窗口尺寸")
-        shot(w, "compact.png")
+        audit("compact")
+        check(shot(w, "compact.png") > 0, "compact 截图")
         store.dismissFirstUse()
         let old = AppStore()
         check(old.firstUse == nil && old.notes.first?.text == "QA-first", "无进度字段的仓库保留数据且不重放")
@@ -123,7 +215,9 @@ enum WallInteractionChecks {
         w.setContentSize(NSSize(width: 1100, height: 650))
         w.contentView = NSHostingView(rootView: WallView().environmentObject(skip))
         pump(0.7)
-        click(w, 1042, 153)
+        tap(.dismiss)
+        audit("skip", guide: false)
+        check(shot(w, "skip.png") > 0, "跳过截图")
         check(skip.firstUse == nil && AppStore().firstUse == nil && skip.notes.isEmpty, "点击跳过后重读不再提示")
         pump(0.5)
         try? FileManager.default.removeItem(at: base)
@@ -134,6 +228,7 @@ enum WallInteractionChecks {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(capture ? .accessory : .regular)
         NSApp.finishLaunching()
+        WallFrames.enabled = !capture
         let store = AppStore.demo()
         var failures = 0
         func check(_ ok: Bool, _ name: String) {
@@ -203,10 +298,11 @@ enum WallInteractionChecks {
             check(w.styleMask.contains(.fullScreen) && w.frame.width == w.screen?.frame.width, "点击进入系统全屏")
             shot(w, "browse-full.png")
             guard w.styleMask.contains(.fullScreen) else { exit(1) }
-            click(w, 237, 109)
+            guard let row = WallFrames.frames[.filters] else { check(false, "全屏筛选栏已显示"); exit(1) }
+            click(w, row.minX + 225, row.midY)
             check(store.contentFilter == .checklist && !store.visibleNotes.isEmpty &&
                   store.visibleNotes.allSatisfy { $0.isChecklist }, "全屏筛选清单")
-            click(w, 46, 109)
+            click(w, row.minX + 24, row.midY)
             check(store.contentFilter == .all, "切回全部")
             click(w, w.contentView!.bounds.width - 130, 50)
             (w.firstResponder as? NSTextView)?.insertText("灵感", replacementRange: NSRange(location: NSNotFound, length: 0))

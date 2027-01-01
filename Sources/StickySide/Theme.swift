@@ -162,6 +162,8 @@ enum T {
 
     // 间距
     static let gap: CGFloat = 16
+    // 六色纸张上需要阅读的提示，含编辑器表面高光。
+    static let paperHintAlpha = 0.78
     static let pad: CGFloat = 20
 }
 
@@ -260,10 +262,11 @@ struct PillButtonStyle: ButtonStyle {
     var fg: Color = T.pillFg
     var height: CGFloat = 30
     var hPad: CGFloat = 15
+    private let scale = FontScale.current
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.ui(T.auxSize, .medium))
+            .font(.ui(T.auxSize * scale, .medium, scaled: false))
             .foregroundStyle(fg)
             .lineLimit(1)
             .fixedSize()
