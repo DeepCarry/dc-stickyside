@@ -438,7 +438,7 @@ struct NoteDetailSheet: View {
                 HStack(spacing: 4) {
                     Text(draft.tag.isEmpty ? "类型" : draft.tag).lineLimit(1)
                     Image(systemName: "chevron.down").font(.icon(10, .medium))
-                }.frame(maxWidth: 80, minHeight: 28, alignment: .leading)
+                }.frame(minWidth: 50, maxWidth: 80, minHeight: 28, alignment: .leading)
             }
             .environment(\.colorScheme, .light)
             .font(.ui(T.captionSize, .medium))
@@ -446,7 +446,7 @@ struct NoteDetailSheet: View {
             .measureWall(.desktopChoice)
             .accessibilityLabel("便签类型")
             .accessibilityValue(draft.tag)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             paperTrack
             let temporarilyUnlocked = store.isTemporarilyUnlocked(draft.id)
             Button {

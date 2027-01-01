@@ -103,6 +103,9 @@ import SwiftUI
             capture("checklist", NoteDetailSheet(note: checklist, onClose: {}), 520)
             capture("locked", NoteDetailSheet(note: locked, onClose: {}), 520)
             capture("desktop", PinnedNoteView(note: checklist), 280, 200)
+            let tagFrame = WallFrames.frames[.desktopChoice] ?? .zero
+            check(tagFrame.width >= 50 && tagFrame.minX >= 11 && tagFrame.maxX <= 65,
+                  "280pt 桌面便签的双字类型和箭头有独立空间")
             let model = CaptureModel()
             model.walls = store.walls
             model.wallID = store.walls.first?.id
