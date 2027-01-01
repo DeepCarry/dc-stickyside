@@ -219,7 +219,7 @@ struct WallContent: View {
     /// 焦点由 PlainTextEditor(focusOnAppear:) 在挂载时自己抢，不用 @FocusState。
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             if !ui.browsing { SidebarView(ui: ui) }
             if scrolls {
                 GeometryReader { size in
@@ -501,16 +501,20 @@ struct WallContent: View {
         .measureWall(.fold)
     }
 
-    private var browseButton: some View {
+    private func browseButton(iconOnly: Bool = false) -> some View {
         Button {
             guard let window = AppContext.shared.wallWindow else { return }
             window.toggleFullScreen(nil)
         } label: {
-            Label(ui.browsing ? "退出浏览" : "全屏浏览",
-                  systemImage: ui.browsing ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.ui(T.auxSize, .medium))
-                .padding(.horizontal, 6).frame(height: 30).contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: ui.browsing ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                if !iconOnly { Text(ui.browsing ? "退出浏览" : "全屏浏览") }
+            }
+            .font(.ui(T.auxSize, .medium))
+            .padding(.horizontal, 6).frame(minWidth: 30, minHeight: 30).contentShape(Rectangle())
         }
+        .help(ui.browsing ? "退出浏览" : "全屏浏览")
+        .accessibilityLabel(ui.browsing ? "退出浏览" : "全屏浏览")
         .buttonStyle(.plain).handCursor().foregroundStyle(T.textDim)
         .fixedSize().measureWall(.browse)
     }
@@ -518,7 +522,7 @@ struct WallContent: View {
     /// 全屏只保留一行。放大字体或可用宽度不足时，把四个类型合成一个选择器。
     private func readingBar(width: CGFloat) -> some View {
         let wide = width >= (store.fontScale > 1.1 ? 1180 : 970)
-        return HStack(spacing: 12) {
+        return HStack(spacing: width < 880 ? 6 : 12) {
             Text(currentViewName).font(.ui(15, .semibold)).foregroundStyle(T.text)
                 .lineLimit(1).truncationMode(.middle).help(currentViewName)
                 .frame(maxWidth: wide ? 180 : 140, alignment: .leading)
@@ -543,7 +547,7 @@ struct WallContent: View {
             }
             .buttonStyle(.plain).handCursor().foregroundStyle(T.textDim)
             .accessibilityLabel("搜索便签").help("搜索便签 (⌘F)").measureWall(.search)
-            browseButton
+            browseButton(iconOnly: width < 880)
         }
         .frame(minHeight: 32)
         .measureWall(.heading)
@@ -567,7 +571,7 @@ struct WallContent: View {
             }
             Spacer(minLength: 12)
             composerToggle(narrow: narrow)
-            browseButton
+            browseButton(iconOnly: narrow && ui.composerCollapsed)
             searchButton(narrow: narrow).measureWall(.search)
         }
         .measureWall(.heading)
@@ -580,9 +584,11 @@ struct WallContent: View {
                 Image(systemName: "magnifyingglass")
                     .font(.icon(11))
                     .foregroundStyle(T.textDim)
-                Text("搜索便签")
-                    .font(.ui(T.auxSize))
-                    .foregroundStyle(T.textDim)
+                if !narrow || !ui.composerCollapsed {
+                    Text("搜索便签")
+                        .font(.ui(T.auxSize))
+                        .foregroundStyle(T.textDim)
+                }
                 if !narrow {
                     Spacer(minLength: 8)
                     Text("⌘F")
@@ -594,7 +600,7 @@ struct WallContent: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(width: narrow ? 120 : 210, height: 30)
+            .frame(width: narrow ? (ui.composerCollapsed ? 30 : 120) : 210, height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .fill(T.inset)
@@ -606,6 +612,7 @@ struct WallContent: View {
         }
         .buttonStyle(.plain)
         .handCursor()
+        .accessibilityLabel("搜索便签")
         .help("搜索便签 (⌘K / ⌘F)")
     }
 
