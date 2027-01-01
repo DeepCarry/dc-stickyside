@@ -25,7 +25,7 @@ struct VaultChooserView: View {
             if isStoredMissing {
                 Text("上次的仓库找不到了（可能被移动或删除），请重新选择。")
                     .font(.ui(13))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(T.accent)
                     .multilineTextAlignment(.center)
             }
             Image(nsImage: NSApp.applicationIconImage)
@@ -67,7 +67,7 @@ struct VaultChooserView: View {
             if let errorMessage {
                 Text(errorMessage)
                     .font(.ui(12))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(T.accent)
                     .multilineTextAlignment(.center)
             }
 

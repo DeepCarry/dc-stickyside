@@ -10,6 +10,7 @@ final class CaptureModel: ObservableObject {
     @Published var tag: String = "灵感"
     @Published var image: NSImage? = nil
     @Published var pinned: Bool = false
+    static let pasteHint = "⌘V 粘贴截图"
     @Published var hint: String = ""
     @Published var clipboardHasImage: Bool = false
     /// 存到哪面墙。给默认值而不是留空：面板里必须能看见「存到哪儿」，否则用户会以为进了「全部」。
@@ -101,7 +102,7 @@ final class CaptureController {
         model.wallID = store.selectedWallID ?? model.walls.first?.id
         model.paper = .yellow
         model.clipboardHasImage = ImageStore.pasteboardHasImage()
-        model.hint = model.clipboardHasImage ? "⌘V 粘贴截图" : ""
+        model.hint = model.clipboardHasImage ? CaptureModel.pasteHint : ""
 
         if panel == nil { buildPanel() }
         guard let panel else { return }
@@ -376,9 +377,9 @@ struct CaptureView: View {
             if model.choosingWall {
                 VStack(spacing: 6) {
                     HStack {
-                        Text("保存到便签墙").font(.headline)
+                        Text("保存到便签墙").font(.ui(14, .semibold))
                         Spacer()
-                        Button("取消") { model.choosingWall = false }.buttonStyle(.plain).handCursor()
+                        Button("取消") { model.choosingWall = false }.font(.ui(T.auxSize)).buttonStyle(.plain).handCursor()
                     }
                     ViewThatFits(in: .vertical) {
                         wallRows.fixedSize(horizontal: false, vertical: true)
@@ -423,15 +424,15 @@ struct CaptureView: View {
         HStack(spacing: 6) {
             Text("新便签")
                 .font(.ui(T.auxSize, .medium))
-                .foregroundStyle(model.paper.ink.opacity(0.55))
+                .foregroundStyle(model.paper.ink.opacity(T.paperHintAlpha))
             ForEach(["灵感", "想法", "待办", "资料"], id: \.self) { t in
                 Button {
                     model.tag = t
                 } label: {
                     Text(t)
                         .font(.ui(T.metaSize))
-                        .foregroundStyle(model.tag == t ? model.paper.ink.opacity(0.85) : model.paper.ink.opacity(0.40))
-                        .frame(height: 22)
+                        .foregroundStyle(model.tag == t ? model.paper.ink.opacity(0.85) : model.paper.ink.opacity(T.paperHintAlpha))
+                        .frame(height: 24)
                         .padding(.horizontal, 8)
                         .background(
                             Capsule().fill(model.tag == t ? model.paper.ink.opacity(0.11) : Color.clear)
@@ -440,21 +441,31 @@ struct CaptureView: View {
                 .buttonStyle(.plain).handCursor()
             }
             Spacer()
+            if !model.hint.isEmpty && model.image == nil {
+                Text(model.pinned && model.hint == CaptureModel.pasteHint ? "⌘V" : model.hint)
+                    .lineLimit(1).help(model.hint)
+                    .font(.ui(T.captionSize))
+                    .foregroundStyle(model.paper.ink.opacity(T.paperHintAlpha))
+            }
             if model.pinned {
                 Label("已钉住", systemImage: "pin.fill")
                     .font(.ui(T.captionSize))
+                    .fixedSize()
+                    .measureWall(.capturePin)
                     .foregroundStyle(model.paper.ink.opacity(0.85))
             }
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.icon(9, .bold))
-                    .foregroundStyle(model.paper.ink.opacity(0.60))
-                    .frame(width: 20, height: 20)
+                    .foregroundStyle(model.paper.ink.opacity(T.paperHintAlpha))
+                    .frame(width: 24, height: 24)
+                    .measureWall(.captureClose)
                     .background(Circle().fill(model.paper.ink.opacity(0.07)))
             }
             .buttonStyle(.plain).handCursor()
+            .accessibilityLabel("关闭快捷添加")
         }
-        .padding(.bottom, 10)
+        .padding(.bottom, 12)
     }
 
     private var editor: some View {
@@ -465,7 +476,7 @@ struct CaptureView: View {
                          ? "每行一条待办，保存后自动变成可勾选项"
                          : "记下点什么…")
                         .font(.ui(16))
-                        .foregroundStyle(model.paper.ink.opacity(0.38))
+                        .foregroundStyle(model.paper.ink.opacity(T.paperHintAlpha))
                         // 与 TextEditor 的文字起点对齐，否则光标压在占位字上
                         .offset(x: EditorMetrics.textOrigin.width, y: EditorMetrics.textOrigin.height)
                 }
@@ -479,7 +490,7 @@ struct CaptureView: View {
                     text: model.tag == "待办"
                           ? "每行一条待办，保存后自动变成可勾选项"
                           : "记下点什么…",
-                    color: model.paper.ink.opacity(0.38),
+                    color: model.paper.ink.opacity(T.paperHintAlpha),
                     fontSize: 16)
                     .frame(maxWidth: .infinity, minHeight: 76, maxHeight: 76,
                            alignment: .topLeading)
@@ -509,15 +520,16 @@ struct CaptureView: View {
                         Image(systemName: "xmark")
                             .font(.icon(8, .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 17, height: 17)
+                            .frame(width: 24, height: 24)
                             .background(Circle().fill(Color.black.opacity(0.55)))
                     }
                     .buttonStyle(.plain).handCursor()
-                    .padding(5)
+                    .accessibilityLabel("移除图片")
+                    .padding(4)
                 }
             Text("图片会作为这张便签的一部分保存")
                 .font(.ui(T.captionSize))
-                .foregroundStyle(model.paper.ink.opacity(0.45))
+                .foregroundStyle(model.paper.ink.opacity(T.paperHintAlpha))
                 .padding(.top, 3)
             Spacer(minLength: 0)
         }
@@ -533,10 +545,10 @@ struct CaptureView: View {
                 } label: {
                     HStack {
                         Image(systemName: model.highlightedWall == wall.id ? "checkmark.circle.fill" : "circle")
-                        Text(wall.name).lineLimit(1)
+                        Text(wall.name).font(.ui(T.auxSize)).lineLimit(1)
                         Spacer()
                     }
-                    .padding(7).contentShape(Rectangle())
+                    .padding(.horizontal, 8).frame(height: 32).contentShape(Rectangle())
                     .background(model.highlightedWall == wall.id ? model.paper.ink.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 7))
                 }.buttonStyle(.plain).handCursor()
             }
@@ -544,19 +556,14 @@ struct CaptureView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             wallPicker.frame(maxWidth: 110, alignment: .leading)
             paperTrack
             TemporaryButton(enabled: $model.temporary, paper: model.paper)
             Spacer(minLength: 8)
-            if !model.hint.isEmpty {
-                Text(model.hint).lineLimit(1)
-                    .font(.ui(T.captionSize))
-                    .foregroundStyle(model.paper.ink.opacity(0.45))
-            }
             Text("⌘ ↩")
                 .font(.ui(T.captionSize))
-                .foregroundStyle(model.paper.ink.opacity(0.34))
+                .foregroundStyle(model.paper.ink.opacity(T.paperHintAlpha))
             // 0.3.7：与英雄纸同理——保存按钮永不因派生状态禁用；空态由 save()
             // 自己裁决（关面板，行为不变），组字中的草稿不再被锁在面板里。
             Button(action: onSave) {
@@ -564,6 +571,7 @@ struct CaptureView: View {
             }
             .buttonStyle(PillButtonStyle(bg: model.paper.ink.opacity(0.85), fg: model.paper.paper, height: 28, hPad: 16)).handCursor()
         }
+        .measureWall(.captureActions)
         .padding(.top, 14)
     }
 
@@ -575,14 +583,15 @@ struct CaptureView: View {
         } else {
             Button { model.choosingWall = true } label: { wallChip }
                 .buttonStyle(.plain).handCursor()
-                .help("选择存到哪面墙")
+                .help("保存到 " + model.wallName + "，点按更改")
         }
     }
 
     private var wallChip: some View {
         HStack(spacing: 5) {
-            Image(systemName: "square.stack")
-                .font(.icon(9.5, .medium))
+            if FontScale.current <= 1.1 {
+                Image(systemName: "square.stack").font(.icon(9.5, .medium))
+            }
             Text(model.wallName)
                 .font(.ui(T.metaSize))
                 .lineLimit(1)
@@ -606,14 +615,14 @@ struct CaptureView: View {
                     model.paper = p
                 } label: {
                     PaperSwatch(paper: p, ink: model.paper.ink, selected: model.paper == p,
-                                side: 15, cell: 22)
+                                side: 15, cell: 24)
                 }
                 .buttonStyle(.plain).handCursor()
                 .accessibilityLabel("换成\(p.title)纸")
                 .help(p.title)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 4)
         .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)

@@ -62,14 +62,14 @@ struct NoteBody: View {
     /// 首个文字段的首行是标题（17 semibold），其余正文 14.5；后续文字段全是正文。
     /// 用 Text 拼接混排，仍是一个 Text，lineLimit/lineSpacing 照常生效。
     private func titleBodyText(_ s: String, isFirst: Bool) -> Text {
-        guard isFirst else { return Text(s).font(.ui(14.5 * fontScale, scaled: false)) }
+        guard isFirst else { return Text(s).font(.ui(T.bodySize * fontScale, scaled: false)) }
         let lines = s.components(separatedBy: "\n")
         guard let first = lines.first, !first.isEmpty else {
-            return Text(s).font(.ui(14.5 * fontScale, scaled: false))
+            return Text(s).font(.ui(T.bodySize * fontScale, scaled: false))
         }
         let rest = lines.dropFirst().joined(separator: "\n")
         var t = Text(first).font(.ui(17 * fontScale, .semibold, scaled: false))
-        if !rest.isEmpty { t = t + Text("\n" + rest).font(.ui(14.5 * fontScale, scaled: false)) }
+        if !rest.isEmpty { t = t + Text("\n" + rest).font(.ui(T.bodySize * fontScale, scaled: false)) }
         return t
     }
 
@@ -130,7 +130,7 @@ struct CheckRow: View {
             HStack(alignment: .top, spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .strokeBorder(item.done ? paper.ink.opacity(0.75) : paper.ink.opacity(0.35), lineWidth: 1.3)
+                        .strokeBorder(item.done ? paper.ink.opacity(0.75) : paper.ink.opacity(T.paperHintAlpha), lineWidth: 1.3)
                         .frame(width: 13, height: 13)
                     if item.done {
                         Image(systemName: "checkmark")
@@ -142,8 +142,8 @@ struct CheckRow: View {
 
                 Text(item.text)
                     .font(.ui(14 * scale, scaled: false))
-                    .foregroundStyle(paper.ink.opacity(item.done ? 0.42 : 1))
-                    .strikethrough(item.done, color: paper.ink.opacity(0.4))
+                    .foregroundStyle(paper.ink.opacity(item.done ? T.paperHintAlpha : 1))
+                    .strikethrough(item.done, color: paper.ink.opacity(T.paperHintAlpha))
                     .lineSpacing(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -335,7 +335,7 @@ struct NoteCard: View {
         HStack(spacing: 10) {
             Image(systemName: typeSymbol)
                 .font(.icon(12, .semibold))
-                .foregroundStyle(note.paper.ink.opacity(0.6))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(firstLine)
@@ -345,7 +345,7 @@ struct NoteCard: View {
                 if !note.tag.isEmpty {
                     Text(note.tag)
                         .font(.ui(T.metaSize))
-                        .foregroundStyle(note.paper.ink.opacity(0.5))
+                        .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
                 }
             }
             Spacer(minLength: 8)
@@ -353,12 +353,12 @@ struct NoteCard: View {
                 let p = note.checklistProgress
                 Text("\(p.done)/\(p.total)")
                     .font(.ui(T.metaSize))
-                    .foregroundStyle(note.paper.ink.opacity(0.5))
+                    .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
             if note.isPinned {
                 Image(systemName: "arrowtriangle.up.fill")
                     .font(.icon(7))
-                    .foregroundStyle(note.paper.ink.opacity(0.45))
+                    .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
             if note.favorite {
                 Image(systemName: "star.fill")
@@ -367,7 +367,7 @@ struct NoteCard: View {
             }
             timeStamp
                 .font(.ui(T.metaSize))
-                .foregroundStyle(note.paper.ink.opacity(0.45))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -396,17 +396,17 @@ struct NoteCard: View {
             // 类型一眼认出：文字 / 清单 / 图片 / 锁定。v8 富卡片。
             Image(systemName: typeSymbol)
                 .font(.icon(10, .semibold))
-                .foregroundStyle(note.paper.ink.opacity(0.55))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             if !note.tag.isEmpty {
                 HStack(spacing: 4) {
                     Circle().fill(note.paper.ink.opacity(0.28)).frame(width: 4, height: 4)
                     Text(note.tag).font(.ui(T.captionSize, .medium))
                 }
-                .foregroundStyle(note.paper.ink.opacity(0.55))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 13)
+        .frame(minHeight: 16)
         .padding(.bottom, 8)
     }
 
@@ -442,13 +442,13 @@ struct NoteCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("这里有一段被锁住的内容")
                 .font(.ui(15))
-                .foregroundStyle(note.paper.ink.opacity(0.55))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
                 .blur(radius: 3.2)
             HStack(spacing: 5) {
                 Image(systemName: "lock.fill").font(.icon(9))
                 Text("已锁定 · 点击解锁").font(.ui(T.auxSize, .medium))
             }
-            .foregroundStyle(note.paper.ink.opacity(hovering ? 0.85 : 0.6))
+            .foregroundStyle(note.paper.ink.opacity(hovering ? 1 : T.paperHintAlpha))
             .padding(.vertical, 4)
             .padding(.horizontal, 9)
             .background(Capsule().fill(note.paper.ink.opacity(hovering ? 0.13 : 0.08)))
@@ -474,14 +474,14 @@ struct NoteCard: View {
         HStack(spacing: 8) {
             timeStamp
                 .font(.ui(T.captionSize))
-                .foregroundStyle(note.paper.ink.opacity(0.34))
+                .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
 
             Spacer(minLength: 0)
             if showCheckCount, note.isChecklist {
                 let p = note.checklistProgress
                 Text("\(p.done)/\(p.total)")
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(note.paper.ink.opacity(0.34))
+                    .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
             }
         }
         .padding(.top, 10)
@@ -513,7 +513,7 @@ struct NoteCard: View {
             Image(systemName: isDesktopPinned ? "pin.fill" : "pin")
                 .font(.icon(11, .semibold))
                 .foregroundStyle(note.paper.ink.opacity(isDesktopPinned ? 0.85 : 0.58))
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 24)
                 .background(Circle().fill(note.paper.ink.opacity(isDesktopPinned ? 0.16 : 0.085)))
                 .contentShape(Circle())
         }
@@ -555,8 +555,8 @@ struct NoteCard: View {
     private var menuLabel: some View {
         Image(systemName: "ellipsis")
             .font(.icon(11, .semibold))
-            .foregroundStyle(note.paper.ink.opacity(0.58))
-            .frame(width: 22, height: 22)
+            .foregroundStyle(note.paper.ink.opacity(T.paperHintAlpha))
+            .frame(width: 24, height: 24)
             .background(Circle().fill(note.paper.ink.opacity(0.085)))
             .contentShape(Circle())
             .padding(9)

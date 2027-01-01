@@ -460,6 +460,7 @@ if args.contains("--notchtest") {
 
 // 调试：把捕获面板显示几秒，供外部截屏取证（不落任何数据）
 // 调试：把捕获面板显示 5 秒，供外部截屏取证（不落任何数据）
+if args.contains("--surfacecheck") { MainActor.assumeIsolated { SurfaceChecks.run() } }
 if args.contains("--firstusetest") { MainActor.assumeIsolated { WallInteractionChecks.firstUse() } }
 if args.contains("--wallclicktest") || args.contains("--captureclicktest") {
     MainActor.assumeIsolated { WallInteractionChecks.run(capture: args.contains("--captureclicktest")) }
@@ -623,7 +624,9 @@ if args.contains("--edgetest") {
         func windowFrame() -> CGRect? {
             NSApp.windows.first { $0.isVisible && $0.level == .floating }?.frame
         }
+        var failures = 0
         func check(_ name: String, _ ok: Bool) {
+            if !ok { failures += 1 }
             print(ok ? "✓ \(name)" : "✗ \(name)")
         }
         let vf = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -631,12 +634,13 @@ if args.contains("--edgetest") {
         // 截图取证：自己调 screencapture，时机完全可控（外部 sleep 掐不准）
         let shotDir = URL(fileURLWithPath: "shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
-        func shot(_ name: String) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            p.arguments = ["-x", shotDir.appendingPathComponent("edge-\(name).png").path]
-            try? p.run()
-            p.waitUntilExit()
+        @MainActor func shot(_ name: String) {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.level == .floating }) else {
+                check("边缘窗口可见", false)
+                return
+            }
+            let path = shotDir.appendingPathComponent("edge-\(name).png").path
+            check("边缘便签截图 \(name)", WallInteractionChecks.shot(window, path) > 0)
         }
 
         // ① 细条
@@ -749,7 +753,7 @@ if args.contains("--edgetest") {
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         check("收起后回到细条宽度",
               abs((windowFrame()?.width ?? 0) - (EdgeDeckGeom.restWidth + EdgeDeckGeom.overshoot)) < 0.5)
-        exit(0)
+        exit(failures == 0 ? 0 : 1)
     }
 }
 
@@ -2355,7 +2359,7 @@ if args.contains("--gridtest") {
                   store.add(text: "图片宽度回归", paper: .cream, tag: "资料",
                             image: bannerImage) != nil)
         }
-        func wallShot(_ width: CGFloat, _ name: String, dark: Bool = false) {
+        @MainActor func wallShot(_ width: CGFloat, _ name: String, dark: Bool = false) {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 820),
                              styleMask: [.titled, .closable, .fullSizeContentView],
                              backing: .buffered, defer: false)
@@ -2369,11 +2373,9 @@ if args.contains("--gridtest") {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            p.arguments = ["-x", "-l", "\(w.windowNumber)", "shots/\(name).png"]
-            try? p.run()
-            p.waitUntilExit()
+            // 在无显示器的 QA 虚拟机内也必须得到本次窗口内容，不能复用旧截图。
+            let bytes = WallInteractionChecks.shot(w, "shots/\(name).png")
+            check("\(name) 当前窗口尺寸及截图", bytes > 0 && abs((w.contentView?.bounds.width ?? 0) - width) <= 1)
             w.close()
         }
         wallShot(960, "grid-960")

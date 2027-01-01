@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-// 仅在首用验收进程收集 SwiftUI 最终布局，坐标以窗口内容左上为原点。
+// 仅在界面验收进程收集 SwiftUI 最终布局，坐标以窗口内容左上为原点。
 enum WallRegion: String {
+    case capturePin, detailTags, notchRow, scaleValue, detailActions, detailClose, captureActions, captureClose, searchPanel
     case heading, filters, guide, composer, brand, dismiss, browse, search
 }
 
@@ -251,10 +252,8 @@ enum WallInteractionChecks {
             shot(w, "capture-list.png")
             click(w, 100, 112)
             check(!controller.model.choosingWall && controller.model.wallID == target.id, "点击第二面墙")
-            // 图片粘贴提示出现时，底栏给提示让出约 46pt，计时按钮同步左移。
-            let hasPasteHint = controller.model.clipboardHasImage
-            print("图片粘贴提示", hasPasteHint)
-            click(w, hasPasteHint ? 300 : 345, 177)
+            // 粘贴提示在顶栏，底部计时按钮不再随剪贴板状态移动。
+            click(w, 345, 177)
             check(controller.model.temporary, "点亮 24h")
             shot(w, "capture-selected.png")
             click(w, 490, 177)

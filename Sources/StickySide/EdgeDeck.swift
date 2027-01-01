@@ -721,7 +721,7 @@ struct EdgeDeckView: View {
             .overlay(alignment: side == .right ? .leading : .trailing) {
                 if pulled {
                     Capsule()
-                        .fill(note.paper.ink.opacity(0.30))
+                        .fill(note.paper.ink.opacity(T.paperHintAlpha))
                         .frame(width: 3)
                         .padding(.vertical, 12)
                         .padding(.horizontal, 4)
@@ -829,41 +829,44 @@ struct EdgeDeckView: View {
                 if !note.tag.isEmpty {
                     Text(note.tag)
                         .font(.ui(T.captionSize, .medium))
-                        .foregroundStyle(paper.ink.opacity(0.55))
+                        .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                 }
                 Spacer()
                 Text(TimeLabel.card(note.updatedAt))
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(paper.ink.opacity(0.38))
+                    .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                 Button { copyCurrent(note) } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.icon(8.5, .bold))
-                        .foregroundStyle(paper.ink.opacity(0.45))
-                        .frame(width: 19, height: 19)
+                        .font(.icon(10, .bold))
+                        .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
+                        .frame(width: 24, height: 24)
                         .background(Circle().fill(paper.ink.opacity(0.08)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("复制便签")
                 .help("复制便签（文字 + 图片）")
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.icon(8.5, .bold))
-                        .foregroundStyle(paper.ink.opacity(0.45))
-                        .frame(width: 19, height: 19)
+                        .font(.icon(10, .bold))
+                        .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
+                        .frame(width: 24, height: 24)
                         .background(Circle().fill(paper.ink.opacity(0.08)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("收起便签")
             }
+            .lineLimit(1)
             .padding(.bottom, 8)
 
             if RenderFlags.snapshot {
                 Text(model.draft)
-                    .font(.ui(14.5))
+                    .font(.ui(T.bodySize))
                     .foregroundStyle(paper.ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 // 和主界面一样用自托管文本框：抽出面板每次 onEdit 都会写回 store，
                 // 用 SwiftUI TextEditor 的话，中文输入法组合期间这次发布就会把拼音抹掉。
-                PlainTextEditor(text: $model.draft, fontSize: 14.5, ink: paper.ink,
+                PlainTextEditor(text: $model.draft, fontSize: T.bodySize, ink: paper.ink,
                                 focusOnAppear: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onChange(of: model.draft) { _, newValue in onEdit(newValue) }
@@ -872,18 +875,18 @@ struct EdgeDeckView: View {
             HStack {
                 Text("Esc 收起")
                     .font(.ui(T.captionSize))
-                    .foregroundStyle(paper.ink.opacity(0.30))
+                    .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                 Spacer()
                 Text("已保存")
                     .font(.ui(T.captionSize, .medium))
-                    .foregroundStyle(paper.ink.opacity(0.55))
+                    .foregroundStyle(paper.ink.opacity(T.paperHintAlpha))
                     .opacity(model.flashSaved ? 1 : 0)
                     .animation(.easeInOut(duration: 0.2), value: model.flashSaved)
             }
             .padding(.top, 6)
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             // 抽出后这张纸不再贴屏幕边（签列在它外侧），所以四角都是圆角：

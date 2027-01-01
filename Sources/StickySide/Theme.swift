@@ -120,11 +120,11 @@ enum T {
 
     // 文字
     static let text      = Color.dyn(0x1B1A18, 0xF2F2F4)
-    static let textDim   = Color.dyn(0x000000, 0xFFFFFF, lightAlpha: 0.58, darkAlpha: 0.56)
-    static let textFaint = Color.dyn(0x000000, 0xFFFFFF, lightAlpha: 0.36, darkAlpha: 0.34)
+    static let textDim   = Color.dyn(0x000000, 0xFFFFFF, lightAlpha: 0.68, darkAlpha: 0.68)
+    static let textFaint = Color.dyn(0x000000, 0xFFFFFF, lightAlpha: 0.60, darkAlpha: 0.58)
 
     // 强调色：只用于当前态、主按钮、示例标记
-    static let accent    = Color.dyn(0xB0821F, 0xE8C46B)
+    static let accent    = Color.dyn(0x815F12, 0xE8C46B)
     static let accentInk = Color.dyn(0xFFFFFF, 0x2A2415)
 
     // 分隔线

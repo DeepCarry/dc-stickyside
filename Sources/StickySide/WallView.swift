@@ -973,7 +973,7 @@ struct WallContent: View {
 
     @ViewBuilder
     private var filterPopoverButton: some View {
-        let active = !store.paperFilter.isEmpty || store.timeFilter != .any || store.statusFilter != .all
+        let active = !store.paperFilter.isEmpty || store.timeFilter != .any || store.statusFilter != .all || store.tagFilter != nil
         if RenderFlags.snapshot {
             FilterChip(title: "筛选", symbol: "line.3.horizontal.decrease", active: active)
         } else {
@@ -983,40 +983,12 @@ struct WallContent: View {
             .buttonStyle(.plain).handCursor()
             .help("按颜色、时间、状态筛选")
             .popover(isPresented: ui.bind(\.showFilterPopover), arrowEdge: .bottom) {
-                filterPanel
+                WallFilterPanel()
             }
         }
     }
 
-    private var filterPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ColorFilterPanel().environmentObject(store)
-            HStack(alignment: .top, spacing: 24) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("时间").font(.ui(T.metaSize, .medium)).foregroundStyle(T.textDim)
-                    timeFilter
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("状态").font(.ui(T.metaSize, .medium)).foregroundStyle(T.textDim)
-                    statusFilter
-                }
-                if !store.allTags.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("标签").font(.ui(T.metaSize, .medium)).foregroundStyle(T.textDim)
-                        Picker("标签", selection: Binding(
-                            get: { store.tagFilter ?? "" },
-                            set: { store.tagFilter = $0.isEmpty ? nil : $0 })) {
-                            Text("全部").tag("")
-                            ForEach(store.allTags, id: \.self) { Text($0).tag($0) }
-                        }
-                        .pickerStyle(.menu).labelsHidden()
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(T.float)
-    }
+
 
     /// 网格是桌面，列表是紧凑行。切视图不丢筛选与排序，只换排布。
     private var viewToggle: some View {
@@ -1092,56 +1064,6 @@ struct WallContent: View {
                         .strokeBorder(T.line, lineWidth: 0.8)
                 )
         )
-    }
-
-    @ViewBuilder
-    private var timeFilter: some View {
-        let active = store.timeFilter != .any
-        if RenderFlags.snapshot {
-            FilterChip(title: active ? store.timeFilter.shortTitle : "时间",
-                       symbol: "clock", active: active)
-        } else {
-            Menu {
-                ForEach(TimeFilter.allCases) { t in
-                    Button {
-                        store.timeFilter = t
-                    } label: {
-                        Label(t.title, systemImage: store.timeFilter == t ? "checkmark" : t.symbol)
-                    }
-                }
-            } label: {
-                FilterChip(title: active ? store.timeFilter.shortTitle : "时间",
-                           symbol: "clock", active: active)
-            }
-            .menuStyle(.borderlessButton).handCursor()
-            .menuIndicator(.hidden)
-            .fixedSize()
-        }
-    }
-
-    @ViewBuilder
-    private var statusFilter: some View {
-        let active = store.statusFilter != .all
-        if RenderFlags.snapshot {
-            FilterChip(title: active ? store.statusFilter.shortTitle : "状态",
-                       symbol: "line.3.horizontal.decrease", active: active)
-        } else {
-            Menu {
-                ForEach(StatusFilter.allCases) { s in
-                    Button {
-                        store.statusFilter = s
-                    } label: {
-                        Label(s.title, systemImage: store.statusFilter == s ? "checkmark" : s.symbol)
-                    }
-                }
-            } label: {
-                FilterChip(title: active ? store.statusFilter.shortTitle : "状态",
-                           symbol: "line.3.horizontal.decrease", active: active)
-            }
-            .menuStyle(.borderlessButton).handCursor()
-            .menuIndicator(.hidden)
-            .fixedSize()
-        }
     }
 
     @ViewBuilder
@@ -1642,6 +1564,49 @@ struct PinnedNotesPopover: View {
 
 // MARK: - 颜色筛选面板
 
+struct WallFilterPanel: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ColorFilterPanel().environmentObject(store)
+            HStack(alignment: .top, spacing: 12) {
+                filterField("时间") {
+                    Picker("时间", selection: store.bind(\.timeFilter)) {
+                        ForEach(TimeFilter.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+                filterField("状态") {
+                    Picker("状态", selection: store.bind(\.statusFilter)) {
+                        ForEach(StatusFilter.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+                if !store.allTags.isEmpty {
+                    filterField("标签") {
+                        Picker("标签", selection: Binding(
+                            get: { store.tagFilter ?? "" },
+                            set: { store.tagFilter = $0.isEmpty ? nil : $0 })) {
+                            Text("全部标签").tag("")
+                            ForEach(store.allTags, id: \.self) { Text($0).tag($0) }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 392, alignment: .leading)
+        .background(T.float)
+    }
+
+    private func filterField<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.ui(T.metaSize, .medium)).foregroundStyle(T.textDim)
+            control().pickerStyle(.menu).labelsHidden().handCursor()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 struct ColorFilterPanel: View {
     @EnvironmentObject private var store: AppStore
 
@@ -1669,7 +1634,7 @@ struct ColorFilterPanel: View {
             }
             if !store.paperFilter.isEmpty {
                 Button("清除颜色") { store.paperFilter.papers = [] }
-                    .buttonStyle(GhostButtonStyle(height: 22, hPad: 8)).handCursor()
+                    .buttonStyle(GhostButtonStyle(height: 24, hPad: 8)).handCursor()
             }
         }
     }

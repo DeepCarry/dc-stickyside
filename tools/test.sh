@@ -17,6 +17,7 @@ FIRST_USE_BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 FIRST_USE_SHOTS="$(mktemp -d)"
 echo "新手引导截图 $FIRST_USE_SHOTS"
 (cd "$FIRST_USE_SHOTS" && "$FIRST_USE_BIN" --firstusetest)
+(cd "$FIRST_USE_SHOTS" && "$FIRST_USE_BIN" --surfacecheck)
 
 echo
 echo "── 锁定与加密（AES-GCM / 拒绝解锁 / 图片密文 / 旧存档迁移）"

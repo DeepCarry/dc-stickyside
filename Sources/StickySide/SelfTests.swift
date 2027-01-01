@@ -231,8 +231,35 @@ enum SelfTests {
         check("浅色正文对比度 ≥ 7", contrast(textL, bgL) >= 7)
         check("深色正文比画布亮", luma(textD) > luma(bgD))
         check("浅色正文比画布暗", luma(textL) < luma(bgL))
-        check("深色次要文字可见（对比 ≥ 3）", contrast(srgb(T.textDim, dark: true), bgD) >= 3)
-        check("浅色次要文字可见（对比 ≥ 3）", contrast(srgb(T.textDim, dark: false), bgL) >= 3)
+        // 使用实际透明度合成。只比较 RGB 会误把接近透明的黑/白字判为高对比。
+        typealias RGB = (r: Double, g: Double, b: Double)
+        func composite(_ c: Color, over base: RGB, dark: Bool) -> RGB {
+            let fg = srgb(c, dark: dark)
+            var alpha = 0.0
+            NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+                alpha = Double(NSColor(c).alphaComponent)
+            }
+            return (fg.r * alpha + base.r * (1 - alpha), fg.g * alpha + base.g * (1 - alpha),
+                    fg.b * alpha + base.b * (1 - alpha))
+        }
+        for dark in [false, true] {
+            let mode = dark ? "深色" : "浅色"
+            let bg = dark ? bgD : bgL
+            let card = composite(T.panelCard, over: dark ? panelD : panelL, dark: dark)
+            let surfaces = [bg, card, srgb(T.float, dark: dark), srgb(T.sidebar, dark: dark)]
+            for (role, color) in [("次要文字", T.textDim), ("说明", T.textFaint), ("强调文字", T.accent)] {
+                let minimum = surfaces.map { contrast(composite(color, over: $0, dark: dark), $0) }.min()!
+                check("\(mode)\(role)最低对比度 ≥ 4.5（\(String(format: "%.2f", minimum))）", minimum >= 4.5)
+            }
+        }
+        for paper in Paper.allCases {
+            let bg = srgb(paper.paper, dark: false)
+            let ink = composite(paper.inkSoft, over: bg, dark: false)
+            let highlighted = composite(Color.white.opacity(0.1), over: ink, dark: false)
+            let paperBG = composite(Color.white.opacity(0.1), over: bg, dark: false)
+            let ratio = contrast(highlighted, paperBG)
+            check("\(paper.title)纸高光下提示文字对比度 ≥ 4.5（\(String(format: "%.2f", ratio))）", ratio >= 4.5)
+        }
 
         // 外观必须能存住，且不能把老存档读坏
         var themeArchive = Archive()
