@@ -5,6 +5,7 @@ import SwiftUI
 enum WallRegion: String {
     case capturePin, detailTags, notchRow, scaleValue, detailActions, detailClose, captureActions, captureClose, searchPanel
     case replay, cardTrigger, sortTrigger, dockChoice, timeChoice, policyChoice, idleChoice, desktopChoice, filterTrigger
+    case topArea, fold, checkFilter, allFilter, otherFilter
     case heading, filters, guide, composer, brand, dismiss, browse, search
 }
 
@@ -446,21 +447,28 @@ enum WallInteractionChecks {
             pump(0.4)
             check((w.firstResponder as? NSTextView)?.string == "QA-draft", "输入草稿")
             shot(w, "browse-before.png")
-            func toggle() {
-                click(w, w.contentView!.bounds.width - 296, 45)
-                pump(1.7)
+            func tap(_ region: WallRegion) {
+                guard let r = WallFrames.frames[region] else { check(false, "missing " + region.rawValue); return }
+                click(w, r.midX, r.midY)
             }
+            func toggle() { tap(.browse); pump(1.7) }
+            let originalHeight = WallFrames.frames[.topArea]!.height
+            tap(.fold)
+            let foldedHeight = WallFrames.frames[.topArea]!.height
+            check(foldedHeight < originalHeight - 100 && !w.styleMask.contains(.fullScreen), "窗口收起编辑区")
+            shot(w, "browse-folded.png")
             toggle()
             check(w.styleMask.contains(.fullScreen) && w.frame.width == w.screen?.frame.width, "点击进入系统全屏")
             shot(w, "browse-full.png")
             guard w.styleMask.contains(.fullScreen) else { exit(1) }
-            guard let row = WallFrames.frames[.filters] else { check(false, "全屏筛选栏已显示"); exit(1) }
-            click(w, row.minX + 225, row.midY)
+            print("top heights", originalHeight, foldedHeight, WallFrames.frames[.topArea]!.height)
+            check(WallFrames.frames[.topArea]!.height <= 56, "全屏工具行不高于 56pt")
+            tap(.checkFilter)
             check(store.contentFilter == .checklist && !store.visibleNotes.isEmpty &&
                   store.visibleNotes.allSatisfy { $0.isChecklist }, "全屏筛选清单")
-            click(w, row.minX + 24, row.midY)
+            tap(.allFilter)
             check(store.contentFilter == .all, "切回全部")
-            click(w, w.contentView!.bounds.width - 130, 50)
+            tap(.search)
             (w.firstResponder as? NSTextView)?.insertText("灵感", replacementRange: NSRange(location: NSNotFound, length: 0))
             pump(0.4)
             check(store.searchText == "灵感", "全屏打开搜索并输入")
@@ -469,14 +477,29 @@ enum WallInteractionChecks {
             check(store.searchText.isEmpty && w.styleMask.contains(.fullScreen), "关闭搜索保留全屏")
             toggle()
             check(!w.styleMask.contains(.fullScreen), "点击退出全屏")
-            click(w, 330, 172)
+            check(WallFrames.frames[.topArea]?.height == foldedHeight, "退出仍为收起状态")
+            tap(.fold)
+            tap(.composer)
             check((w.firstResponder as? NSTextView)?.string == "QA-draft", "退出后草稿保留")
             shot(w, "browse-after.png")
             toggle()
             if w.styleMask.contains(.fullScreen) {
+                store.fontScale = 1.3
+                pump(0.5)
+                shot(w, "browse-large.png")
+                check(WallFrames.frames[.topArea]!.height <= 56, "放大全屏仍为单行")
+                if w.frame.width < 1180 {
+                    tap(.filters)
+                    if let panel = NSApp.windows.first(where: { $0.isVisible && $0 != w && $0.contentView?.bounds.width == 220 }) {
+                        check(shot(panel, "browse-types.png") > 0, "展开类型选择")
+                        click(panel, 70, 62)
+                        check(store.contentFilter == .text && !panel.isVisible, "收窄后仍可筛选")
+                    } else { check(false, "类型选择未展开") }
+                }
+                store.fontScale = 1
                 w.toggleFullScreen(nil)
                 pump(2)
-                click(w, 330, 172)
+                tap(.composer)
                 check(!w.styleMask.contains(.fullScreen) && (w.firstResponder as? NSTextView)?.string == "QA-draft", "系统退出全屏恢复编辑器")
             } else { check(false, "再次进入全屏") }
         }

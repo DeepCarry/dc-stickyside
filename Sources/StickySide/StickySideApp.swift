@@ -492,3 +492,13 @@ enum LaunchAtLogin {
         }
     }
 }
+
+extension View {
+    @ViewBuilder func compactFullScreenToolbar(browsing: Bool) -> some View {
+        if #available(macOS 15, *) {
+            windowToolbarFullScreenVisibility(.onHover)
+        } else {
+            toolbar(browsing ? .hidden : .automatic, for: .windowToolbar)
+        }
+    }
+}

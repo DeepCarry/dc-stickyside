@@ -901,7 +901,7 @@ struct SettingsSheet: View {
                     group("通用") {
                         row("新手引导", subtitle: "跟着提示记下便签，再从屏幕边缘取回") {
                             Button("重新体验") {
-                                ui?.browsing = false
+                                ui?.revealComposer()
                                 store.restartGuide()
                                 onClose()
                             }.measureWall(.replay).buttonStyle(PillButtonStyle(height: 28, hPad: 12)).handCursor()

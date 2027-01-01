@@ -23,6 +23,17 @@ enum WallDialog: Equatable, Identifiable {
 /// SwiftUI 的 @State 宏在本机工具链下不可用，视图的局部状态统一放在这里。
 final class WallUI: ObservableObject {
     @Published var browsing = false
+    @Published var composerCollapsed = false
+    var hidesComposer: Bool { browsing || composerCollapsed }
+
+    @MainActor func revealComposer() {
+        if browsing, let window = AppContext.shared.wallWindow, window.styleMask.contains(.fullScreen) {
+            window.toggleFullScreen(nil)
+        }
+        browsing = false
+        composerCollapsed = false
+        focusComposerToken += 1
+    }
     @Published var temporary = false
     @Published var draft: String = ""
     @Published var paper: Paper = .yellow
@@ -103,6 +114,7 @@ struct WallView: View {
     var body: some View {
         WallContent(ui: ui, scrolls: true)
             .background(T.bg.ignoresSafeArea())
+            .compactFullScreenToolbar(browsing: ui.browsing)
             // 主窗口的外观从这里下发。只设 NSApp.appearance 不够：已经开着的窗口
             // 不会因此重新解析 SwiftUI 里的动态色，实测点了没反应。
             // preferredColorScheme 一变，整棵子树重算，动态色才会真的换一套。
@@ -176,7 +188,7 @@ struct WallView: View {
     private func consumePendingDraft() {
         let ctx = AppContext.shared
         guard let text = ctx.pendingDraftText else { return }
-        ui.browsing = false
+        ui.revealComposer()
         ui.temporary = ctx.pendingTemporary
         ctx.pendingTemporary = false
         ui.draft = text
@@ -185,7 +197,6 @@ struct WallView: View {
         ctx.pendingDraftText = nil
         ctx.pendingDraftTag = nil
         ctx.pendingDraftPaper = nil
-        ui.focusComposerToken += 1
     }
 }
 
@@ -197,6 +208,7 @@ struct WallContent: View {
     @ObservedObject var ui: WallUI
     @ObservedObject private var toast = ToastCenter.shared
     var scrolls: Bool = true
+    var previewWidth: CGFloat = 1180
 
     /// 拖拽过程中的临时状态（谁在被拖、落点在哪）。@StateObject 保证窗口重算不会丢。
     @StateObject private var dragState = DragState()
@@ -211,10 +223,11 @@ struct WallContent: View {
             if !ui.browsing { SidebarView(ui: ui) }
             if scrolls {
                 GeometryReader { size in
-                    mainArea(compact: size.size.height < 580, narrow: size.size.width < 620)
+                    mainArea(compact: size.size.height < 580, narrow: size.size.width < 620, width: size.size.width)
                 }
             } else {
-                mainArea(compact: false, narrow: false)
+                let available = previewWidth - (!ui.browsing && store.sidebarMode != .hidden ? 216 : 0)
+                mainArea(compact: false, narrow: available < 620, width: available)
             }
         }
         .coordinateSpace(name: "wallContent")
@@ -222,6 +235,11 @@ struct WallContent: View {
             if ui.showSearch {
                 SearchPalette(ui: ui)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { notification in
+            guard notification.object as? NSWindow === AppContext.shared.wallWindow else { return }
+            if !ui.browsing { preserveDraft() }
+            ui.browsing = true
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { notification in
             if notification.object as? NSWindow === AppContext.shared.wallWindow { ui.browsing = false }
@@ -259,13 +277,17 @@ struct WallContent: View {
 
     /// 紧凑高度下把最近便签放入滚动区，附图操作期间暂收引导，给编辑器留空间。
     /// 点阵底铺在整个主区、固定不动：卡片滚过它，墙还是那面墙。
-    private func mainArea(compact: Bool, narrow: Bool) -> some View {
+    private func mainArea(compact: Bool, narrow: Bool, width: CGFloat) -> some View {
         VStack(spacing: 0) {
             // 区域间距只在此处定义。引导出现与移除共用同一条规则。
             VStack(spacing: T.gap) {
-                titleRow(narrow: narrow)
-                filterRow
-                if !ui.browsing {
+                if ui.browsing {
+                    readingBar(width: width)
+                } else {
+                    titleRow(narrow: narrow)
+                    filterRow
+                }
+                if !ui.hidesComposer {
                     if let step = store.firstUse, !compact || ui.draftImage == nil {
                         FirstUseStrip(step: step) {
                             ui.focusComposerToken += 1
@@ -279,15 +301,16 @@ struct WallContent: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, T.gap)
-            .padding(.bottom, 12)
+            .padding(.top, ui.browsing ? 10 : T.gap)
+            .padding(.bottom, ui.browsing ? 10 : 12)
+            .measureWall(.topArea)
             .overlay(alignment: .bottom) {
                 Rectangle().fill(T.line).frame(height: 1)
             }
 
             if scrolls {
                 ScrollView(.vertical, showsIndicators: false) {
-                    if compact && !ui.browsing {
+                    if compact && !ui.hidesComposer {
                         capsulesRow.padding(.horizontal, 24)
                     }
                     notesArea
@@ -371,7 +394,7 @@ struct WallContent: View {
                     attachImageToNote(note)
                     return true
                 }
-                if !ui.showDetail, !ui.showSettings, !ui.showTrash, ui.wallDialog == nil,
+                if !ui.hidesComposer, !ui.showSearch, !ui.showDetail, !ui.showSettings, !ui.showTrash, ui.wallDialog == nil,
                    NSApp.keyWindow?.firstResponder is NSTextView {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         ui.draftImage = img
@@ -390,7 +413,7 @@ struct WallContent: View {
             // 本地监视器先于菜单快捷键收到事件，返回 true 即吞掉，工具栏按钮的 ⌘B 不会重复触发；
             // NSTextView 没有 ⌘B 默认绑定（加粗是格式菜单的命令，不是 NSTextView keyDown 的），不会抢字。
             // 放弹层守卫之前：焦点在输入框里时也能折叠侧栏。
-            if cmd, event.keyCode == 11 {
+            if cmd, event.keyCode == 11, !ui.browsing {
                 store.sidebarMode = store.sidebarMode.next
                 return true
             }
@@ -408,7 +431,7 @@ struct WallContent: View {
             }
 
             // 有弹层时让位：否则在详情/设置里按 ⌘↩ 会误触发主输入区的「添加」
-            guard !ui.showDetail, !ui.showSettings, !ui.showTrash else { return false }
+            guard !ui.showSearch, !ui.showDetail, !ui.showSettings, !ui.showTrash else { return false }
 
             // ⌘Z / ⌘⇧Z：焦点在 NSTextView 里时还给 AppKit（原生文字撤销）；
             // 否则走自定义结构栈。两条通道互不串扰，栈空时吞掉、不让事件继续冒泡。
@@ -443,10 +466,89 @@ struct WallContent: View {
 
     // MARK: 标题行与搜索
 
-    /// 标题行：视图名 + 副标题（左），搜索按钮（右）。
-    /// 搜索不是一个常驻输入框：点一下开 ⌘K 浮层（ChatGPT 的做法），平时不占地方。
-    /// 工具栏「新建便签」按钮已在 0.3.8 删掉（B 方案）：它只聚焦、不创建，与「记下来」重复；
-    /// 入口剩英雄纸与 ⌥Space 两个。
+    /// 收起前从编辑器取当前文字，避免组合输入还没有写回绑定。
+    private func preserveDraft() {
+        guard !ui.hidesComposer, let editor = composerText.textView else { return }
+        let text = editor.string
+        editor.unmarkText()
+        ui.draft = text
+    }
+
+    private func composerToggle(narrow: Bool) -> some View {
+        let collapsed = ui.composerCollapsed
+        let hasDraft = !ui.draft.isEmpty || ui.draftImage != nil
+        let title = collapsed ? (hasDraft ? "继续写" : "新增便签") : "收起输入区"
+        return Button {
+            if collapsed {
+                ui.revealComposer()
+            } else {
+                preserveDraft()
+                ui.composerCollapsed = true
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: collapsed ? "square.and.pencil" : "chevron.up")
+                    .font(.icon(14, .medium))
+                if collapsed || !narrow { Text(collapsed ? title : "收起输入").font(.ui(T.auxSize, .medium)).lineLimit(1) }
+            }
+            .padding(.horizontal, collapsed || !narrow ? 10 : 0)
+            .frame(minWidth: 30, minHeight: 30)
+            .foregroundStyle(collapsed ? T.accent : T.textDim)
+            .background(collapsed ? T.accent.opacity(0.12) : T.inset, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .fixedSize().buttonStyle(.plain).handCursor().help(title).accessibilityLabel(title)
+        .measureWall(.fold)
+    }
+
+    private var browseButton: some View {
+        Button {
+            guard let window = AppContext.shared.wallWindow else { return }
+            window.toggleFullScreen(nil)
+        } label: {
+            Label(ui.browsing ? "退出浏览" : "全屏浏览",
+                  systemImage: ui.browsing ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.ui(T.auxSize, .medium))
+                .padding(.horizontal, 6).frame(height: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).handCursor().foregroundStyle(T.textDim)
+        .fixedSize().measureWall(.browse)
+    }
+
+    /// 全屏只保留一行。放大字体或可用宽度不足时，把四个类型合成一个选择器。
+    private func readingBar(width: CGFloat) -> some View {
+        let wide = width >= (store.fontScale > 1.1 ? 1180 : 970)
+        return HStack(spacing: 12) {
+            Text(currentViewName).font(.ui(15, .semibold)).foregroundStyle(T.text)
+                .lineLimit(1).truncationMode(.middle).help(currentViewName)
+                .frame(maxWidth: wide ? 180 : 140, alignment: .leading)
+            if wide {
+                contentFilterChips.measureWall(.filters)
+            } else {
+                PaperChoice(name: "便签类型", selection: store.bind(\.contentFilter),
+                            options: ContentFilter.allCases.map { ($0, $0.title) })
+                    .fixedSize().measureWall(.filters)
+            }
+            filterPopoverButton
+            if store.hasActiveFilters {
+                Button { store.clearFilters() } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 24, height: 28)
+                }.buttonStyle(.plain).foregroundStyle(T.textDim).help("清除筛选").accessibilityLabel("清除筛选")
+            }
+            Spacer(minLength: 0)
+            viewActions
+            Button { ui.showSearch = true } label: {
+                Image(systemName: "magnifyingglass").font(.icon(14, .medium))
+                    .frame(width: 30, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).handCursor().foregroundStyle(T.textDim)
+            .accessibilityLabel("搜索便签").help("搜索便签 (⌘F)").measureWall(.search)
+            browseButton
+        }
+        .frame(minHeight: 32)
+        .measureWall(.heading)
+    }
+
     private func titleRow(narrow: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
@@ -464,29 +566,8 @@ struct WallContent: View {
                 }
             }
             Spacer(minLength: 12)
-            Button {
-                guard let window = AppContext.shared.wallWindow else { return }
-                if !ui.browsing {
-                    if let editor = composerText.textView {
-                        editor.unmarkText()
-                        ui.draft = editor.string
-                    }
-                    ui.browsing = true
-                    if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
-                } else {
-                    ui.browsing = false
-                    if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
-                }
-            } label: {
-                Label(ui.browsing ? "退出浏览" : "全屏浏览",
-                      systemImage: ui.browsing ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.ui(T.auxSize, .medium))
-                    .padding(.horizontal, 6)
-                    .frame(height: 30)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).handCursor().foregroundStyle(T.textDim)
-            .fixedSize()
-            .measureWall(.browse)
+            composerToggle(narrow: narrow)
+            browseButton
             searchButton(narrow: narrow).measureWall(.search)
         }
         .measureWall(.heading)
@@ -513,7 +594,7 @@ struct WallContent: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(width: narrow ? 132 : 210, height: 30)
+            .frame(width: narrow ? 120 : 210, height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .fill(T.inset)
@@ -890,6 +971,7 @@ struct WallContent: View {
                     ChipLabel(text: f.title, active: store.contentFilter == f)
                 }
                 .buttonStyle(.plain).handCursor()
+                .measureWall(f == .checklist ? .checkFilter : f == .all ? .allFilter : .otherFilter)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -1089,7 +1171,7 @@ struct WallContent: View {
     private var notesArea: some View {
         let notes = store.visibleNotes
         if notes.isEmpty {
-            if ui.browsing || store.firstUse != .write || store.hasActiveFilters || store.smartView != nil || !store.searchText.isEmpty {
+            if ui.hidesComposer || store.firstUse != .write || store.hasActiveFilters || store.smartView != nil || !store.searchText.isEmpty {
                 emptyState
             }
         } else if store.viewMode == .list {
@@ -1109,7 +1191,7 @@ struct WallContent: View {
                 ForEach(notes) { note in
                     card(note)
                 }
-                ghostSlot
+                if !ui.browsing { ghostSlot }
             }
             .padding(.top, 20)
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: notes.map(\.id))
@@ -1119,8 +1201,7 @@ struct WallContent: View {
     /// 虚线空位：墙上的最后一个格子永远留给「下一个灵感」。点它把焦点抢回英雄纸。
     private var ghostSlot: some View {
         Button {
-            ui.focusComposerToken += 1
-            ui.browsing = false
+            ui.revealComposer()
             pulseComposer()
         } label: {
             HStack(spacing: 6) {
@@ -1290,7 +1371,7 @@ struct WallContent: View {
         case .none:
             icon = filtered ? "line.3.horizontal.decrease.circle" : "square.on.square.dashed"
             title = filtered ? "没有符合条件的便签" : "这面墙还是空的"
-            subtitle = filtered ? "试试放宽筛选条件" : "按 \(store.hotkeys.newNote.display) 随手记一条，或直接在上面输入"
+            subtitle = filtered ? "试试放宽筛选条件" : ui.hidesComposer ? "按 \(store.hotkeys.newNote.display) 随手记一条" : "按 \(store.hotkeys.newNote.display) 随手记一条，或直接在上面输入"
             showEdgeButton = false
         }
         return VStack(spacing: 10) {
@@ -1417,7 +1498,7 @@ struct WallContent: View {
     }
 
     private func commitDraft() {
-        if ui.browsing { ui.browsing = false; ui.focusComposerToken += 1; return }
+        if ui.hidesComposer { ui.revealComposer(); return }
         // 0.3.7：正文以英雄纸 NSTextView 的实时文本为准（组字中的拼音也在 string 里），
         // 不要只信 ui.draft——组字期间它还是旧值，按钮就是这么被锁死的。
         // 先读后收组字态：unmarkText 的语义（提交还是丢弃）不影响已读到的串。

@@ -113,13 +113,14 @@ enum Snapshot {
         case "empty":
             let s = AppStore(inMemory: true)
             s.loadDemo(notes: [], walls: [Wall(name: "我的便签")])
-            view = AnyView(WallContent(ui: WallUI(), scrolls: false)
+            view = AnyView(WallContent(ui: WallUI(), scrolls: false, previewWidth: size.width)
                 .environmentObject(s)
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .background(T.bg))
         default:
             let ui = WallUI()
             ui.browsing = scene == "browse"
+            ui.composerCollapsed = scene == "folded"
             if ui.browsing { store.add(text: "明天上午前核对清单", paper: .yellow, tag: "临时", temporary: true) }
             ui.draft = ""
             // wallimage：给输入区附一张图，用来核对「粘贴后的预览」长什么样
@@ -134,7 +135,7 @@ enum Snapshot {
                 img.unlockFocus()
                 ui.draftImage = img
             }
-            view = AnyView(WallContent(ui: ui, scrolls: false)
+            view = AnyView(WallContent(ui: ui, scrolls: false, previewWidth: size.width)
                 .environmentObject(store)
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .background(T.bg))
