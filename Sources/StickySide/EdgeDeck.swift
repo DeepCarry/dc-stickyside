@@ -39,7 +39,7 @@ enum EdgeDeckGeom {
     static let overshoot: CGFloat = 4
     static let tabWidth: CGFloat = 32
     static let tabHeight: CGFloat = 116
-    /// 相邻签的纵向步进：每张签完整露出 4 个汉字
+    /// 相邻签的纵向步进，标题按实际字号适配露出部分
     static let tabStep: CGFloat = 68
     static let noteWidth: CGFloat = 330
     static let noteMinHeight: CGFloat = 248
@@ -709,7 +709,14 @@ struct EdgeDeckView: View {
         let lean = pulled ? 0 : leans[index % 4] * (side == .right ? 1 : -1)
         return Button { onPick(note.id) } label: {
             VStack(spacing: 1) {
-                verticalChars(String(note.edgeTitle.prefix(4)), ink: note.paper.ink, size: 12)
+                // 上方的签会被下一张覆盖，按未遮挡的空间选择完整字数。
+                let exposed = pulled || index == notes.count - 1 ? EdgeDeckGeom.tabHeight : EdgeDeckGeom.tabStep
+                ViewThatFits(in: .vertical) {
+                    verticalChars(String(note.edgeTitle.prefix(4)), ink: note.paper.ink)
+                    verticalChars(String(note.edgeTitle.prefix(3)), ink: note.paper.ink)
+                    verticalChars(String(note.edgeTitle.prefix(2)), ink: note.paper.ink)
+                }
+                .frame(height: exposed - 16, alignment: .top)
                 Spacer(minLength: 0)
             }
             .padding(.top, 8)
@@ -735,6 +742,7 @@ struct EdgeDeckView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(note.edgeTitle)
         // 手型不挂在单张签上（见 tabsStack 的说明：旋转 + 偏移过的子视图量不准），
         // 整列由一个垫片负责
         // 旋转轴钉在贴屏幕的那条边上：内缘伸错，贴边侧保持一条直线
@@ -917,6 +925,7 @@ struct EdgeDeckView: View {
                     .foregroundStyle(ink)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -925,10 +934,9 @@ struct EdgeDeckView: View {
 extension Note {
     /// 边缘纸签上的标题：第一行非空文字；纯图片便签给固定名
     var edgeTitle: String {
-        let line = text.components(separatedBy: .newlines)
-            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        if let line {
-            return line.trimmingCharacters(in: .whitespaces)
+        for line in text.components(separatedBy: .newlines) {
+            let title = Checklist.split(line)?.0 ?? line.trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty { return title }
         }
         return image != nil ? "图片便签" : "空便签"
     }

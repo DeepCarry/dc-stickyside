@@ -723,6 +723,11 @@ enum SelfTests {
                   && EdgeDeckGeom.noteHeight(text: Array(repeating: "行", count: 40).joined(separator: "\n"))
                      == EdgeDeckGeom.noteMaxHeight)
             check("边缘标题取第一行", e1.edgeTitle == "第一张")
+            var taskTitle = e1
+            taskTitle.text = "- [ ] \n- [x] 完成草图\n- [ ] 复查"
+            check("边缘标题去掉清单标记并跳过空任务", taskTitle.edgeTitle == "完成草图")
+            taskTitle.text = "- [ ] 周五前要处理的三件事"
+            check("未完成任务的边缘标题可读", taskTitle.edgeTitle == "周五前要处理的三件事")
 
             // 「待办」标签的语义：普通文字要变成可勾选清单，否则标签只是个装饰
             check("待办：每行自动补 - [ ]",
