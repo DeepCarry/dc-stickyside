@@ -485,6 +485,14 @@ enum WallInteractionChecks {
             tap(.composer)
             check((w.firstResponder as? NSTextView)?.string == "QA-draft", "退出后草稿保留")
             shot(w, "browse-after.png")
+            // 系统退出后 AppKit 可能还原出宽于屏幕的窗口，先让按钮回到可见区。
+            if let visible = w.screen?.visibleFrame, w.frame.width > visible.width {
+                w.setFrame(w.constrainFrameRect(NSRect(origin: visible.origin, size: NSSize(
+                    width: visible.width, height: min(w.frame.height, visible.height))), to: w.screen),
+                    display: true)
+                pump(0.6)
+            }
+            print("再次进入", w.frame, WallFrames.frames[.browse] as Any)
             toggle()
             if w.styleMask.contains(.fullScreen) {
                 store.fontScale = 1.3
