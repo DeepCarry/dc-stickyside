@@ -246,12 +246,7 @@ enum WallInteractionChecks {
                 let y = w.frame.minY + w.contentView!.bounds.height - anchor.maxY
                 check(abs(panel.frame.maxY - y) <= 16 && panel.frame.contains(NSPoint(x: w.frame.minX + anchor.midX, y: panel.frame.midY)), "展开位置贴合品牌入口")
             }
-            if ProcessInfo.processInfo.environment["SS_MENU_CAPTURE"] != nil {
-                print("CAPTURE-NOW")
-                fflush(stdout)
-                pump(6)
-            }
-            click(panel, 80, 110)
+            click(panel, 80, 101)
             check(store.selectedWallID == target.id && !panel.isVisible, "选中墙并关闭")
             shot(w, "menu-after.png")
         }
@@ -348,7 +343,7 @@ enum WallInteractionChecks {
             shot(w, "menu-security.png")
         }
         if let note = store.notes.first {
-            w.contentView = NSHostingView(rootView: NoteDetailSheet(note: note, onClose: {}, liveSave: true)
+            w.contentView = NSHostingView(rootView: PinnedNoteView(note: note)
                 .environmentObject(store).coordinateSpace(name: "wallContent"))
             w.setContentSize(NSSize(width: 320, height: 210))
             w.center()

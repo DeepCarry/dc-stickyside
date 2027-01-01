@@ -438,12 +438,11 @@ struct NoteDetailSheet: View {
                 HStack(spacing: 4) {
                     Text(draft.tag.isEmpty ? "类型" : draft.tag).lineLimit(1)
                     Image(systemName: "chevron.down").font(.icon(10, .medium))
-                }.frame(minHeight: 28)
+                }.frame(maxWidth: 80, minHeight: 28, alignment: .leading)
             }
             .environment(\.colorScheme, .light)
             .font(.ui(T.captionSize, .medium))
             .foregroundStyle(draft.paper.ink)
-            .frame(maxWidth: 80, alignment: .leading)
             .measureWall(.desktopChoice)
             .accessibilityLabel("便签类型")
             .accessibilityValue(draft.tag)
