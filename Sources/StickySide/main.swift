@@ -622,7 +622,7 @@ if args.contains("--edgetest") {
         let ctl = EdgeDeckController.shared
 
         func windowFrame() -> CGRect? {
-            NSApp.windows.first { $0.isVisible && $0.level == .floating }?.frame
+            NSApp.windows.first { $0 is EdgePanel && $0.isVisible && $0.level == .floating }?.frame
         }
         var failures = 0
         func check(_ name: String, _ ok: Bool) {
@@ -635,7 +635,7 @@ if args.contains("--edgetest") {
         let shotDir = URL(fileURLWithPath: "shots", isDirectory: true)
         try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
         @MainActor func shot(_ name: String) {
-            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.level == .floating }) else {
+            guard let window = NSApp.windows.first(where: { $0 is EdgePanel && $0.isVisible && $0.level == .floating }) else {
                 check("边缘窗口可见", false)
                 return
             }
@@ -710,7 +710,7 @@ if args.contains("--edgetest") {
 
             // 抽出面板的编辑器同样要过输入法这一关：它每次 onEdit 都会写回 store，
             // 是比主界面更容易触发 SwiftUI 重算的地方
-            let edgeWin = NSApp.windows.first { $0.isVisible && $0.level == .floating }
+            let edgeWin = NSApp.windows.first { $0 is EdgePanel && $0.isVisible && $0.level == .floating }
             if let tv = findView(NSTextView.self, in: edgeWin?.contentView) {
                 // 抽出的是已有便签，框里本来就有正文；组合串会追加在光标处
                 let original = tv.string
@@ -719,7 +719,9 @@ if args.contains("--edgetest") {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
                 check("抽出面板组合输入：拼音没被删",
                       tv.hasMarkedText() && tv.string == original + "ni'hao")
-                es.update(n)     // 模拟 onEdit 写回 store 引起的整树重算
+                var changed = n
+                changed.paper = n.paper == .pink ? .blue : .pink
+                es.update(changed)     // 实际发布 notes 变化，正文不动
                 RunLoop.main.run(until: Date().addingTimeInterval(0.35))
                 check("抽出面板写回 store 后拼音仍在",
                       tv.hasMarkedText() && tv.string == original + "ni'hao")
@@ -738,16 +740,24 @@ if args.contains("--edgetest") {
                 ctl.pull(third.id)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                 let before = windowFrame()
-                es.update(third)          // 只刷新 updatedAt，正文不变
-                RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-                let after = windowFrame()
+                let edited = third.text + " QA"
+                ctl.editChanged(edited)
+                ctl.flushSave()
+                check("第三张实际写回并成为最近编辑", es.edgeNotes.first?.id == third.id &&
+                      es.edgeNotes.first?.text == edited)
+                // 保存后连续采样，不能靠最后回到原位掩盖中途跳动。
+                var frames: [CGRect] = []
+                for _ in 0..<12 {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    if let frame = windowFrame() { frames.append(frame) }
+                }
+                print("edge frames", before as Any, Array(Set(frames.map { NSStringFromRect($0) })))
                 check("编辑写回后面板不跳位（顺序已冻结）",
-                      before != nil && after != nil && abs(before!.minY - after!.minY) < 0.5
-                      && abs(before!.height - after!.height) < 0.5)
+                      before != nil && frames.count == 12 && frames.allSatisfy { $0 == before })
                 check("被编辑的那张仍在原序号",
                       ctl.model.ordered(es.edgeNotes).firstIndex(where: { $0.id == third.id }) == 2)
             }
-            RunLoop.main.run(until: Date().addingTimeInterval(3.0))
+            shot("edited")
         }
         ctl.collapse()
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
@@ -2422,16 +2432,12 @@ if args.contains("--walltest") {
 
         try? FileManager.default.createDirectory(
             at: URL(fileURLWithPath: "shots", isDirectory: true), withIntermediateDirectories: true)
-        func shot(_ name: String) {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            p.arguments = ["-x", "-l", "\(win.windowNumber)", "shots/\(name).png"]
-            try? p.run()
-            p.waitUntilExit()
+        var failures = 0
+        @MainActor func shot(_ name: String) {
+            check("生成 " + name, WallInteractionChecks.shot(win, "shots/\(name).png") > 0)
         }
         shot(dark ? "wall-placeholder-dark" : "wall-placeholder")
 
-        var failures = 0
         func check(_ name: String, _ ok: Bool) {
             print(ok ? "✓ \(name)" : "✗ \(name)")
             if !ok { failures += 1 }
@@ -2504,12 +2510,8 @@ if args.contains("--placeholdertest") {
 
         try? FileManager.default.createDirectory(
             at: URL(fileURLWithPath: "shots", isDirectory: true), withIntermediateDirectories: true)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        p.arguments = ["-x", "-l", "\(win.windowNumber)", "shots/placeholder-align.png"]
-        try? p.run()
-        p.waitUntilExit()
-        print("placeholder-align.png written; origin=\(EditorMetrics.textOrigin)")
+        guard WallInteractionChecks.shot(win, "shots/placeholder-align.png") > 0 else { exit(1) }
+        print("✓ placeholder-align.png origin=\(EditorMetrics.textOrigin)")
         exit(0)
     }
 }

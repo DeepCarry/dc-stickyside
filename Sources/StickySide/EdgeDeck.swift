@@ -223,8 +223,12 @@ final class EdgeDeckController {
         // 墙窗口被拖到另一块屏，条要跟着过去
         moveObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didMoveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reposition(animated: false) }
+        ) { [weak self] event in
+            // 面板动画本身也会发送 didMove，不要用非动画定位打断自身。
+            MainActor.assumeIsolated {
+                guard let window = event.object as? NSWindow, window === AppContext.shared.wallWindow else { return }
+                self?.reposition(animated: false)
+            }
         }
 
         updateVisibility()
@@ -271,6 +275,8 @@ final class EdgeDeckController {
             onContextAction: { [weak self] action in self?.contextAction(action) }
         )
         let host = NSHostingView(rootView: view)
+        // 浮窗的尺寸完全交给 EdgeDeckGeom，避免编辑器重新布局时反向调整窗口。
+        host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         p.contentView = host
         panel = p
