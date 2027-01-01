@@ -110,7 +110,7 @@ enum WallInteractionChecks {
             }
             rows.append(composer)
             let gaps = zip(rows, rows.dropFirst()).map { $1.minY - $0.maxY }
-            print(name, "gaps", gaps, "brand", brand, "composer", composer)
+            print(name, "gaps", gaps, "brand", brand, "rows", rows)
             check(gaps.allSatisfy { abs($0 - 16) <= 1 }, name + " 相邻区域间隔 16pt")
             check(rows.allSatisfy { abs($0.minX - composer.minX) <= 1 && abs($0.maxX - composer.maxX) <= 1 },
                   name + " 主列左右对齐")
@@ -306,9 +306,10 @@ enum WallInteractionChecks {
         pump(0.5)
         tap(.cardTrigger)
         if let panel = popup("card") {
-            check(panel.contentView?.bounds.width == 220 && w.attachedSheet == nil, "更多操作不打开详情")
+            check(panel.isVisible && w.attachedSheet == nil, "更多操作不打开详情")
+            let originalHeight = panel.frame.height
             click(panel, 82, 177)
-            check(shot(panel, "menu-move.png") > 0, "移动到墙子菜单")
+            check(panel.isVisible && panel.frame.height != originalHeight && shot(panel, "menu-move.png") > 0, "移动到墙子菜单")
             key(panel, 53, "\u{1b}")
             check(panel.isVisible, "返回卡片菜单")
             key(panel, 53, "\u{1b}")
@@ -371,10 +372,12 @@ enum WallInteractionChecks {
         Paths.overrideRoot = base.appendingPathComponent("skip")
         let skip = AppStore()
         w.appearance = NSAppearance(named: .aqua)
-        w.setContentSize(NSSize(width: 1100, height: 650))
         w.contentView = NSHostingView(rootView: WallView().environmentObject(skip))
+        // 更换 NSHostingView 会重算窗口初始尺寸，安装后再固定验收宽度。
+        w.setContentSize(NSSize(width: 1100, height: 650))
         pump(0.7)
         tap(.dismiss)
+        check(w.contentView?.bounds.width == 1100, "跳过场景窗口宽度")
         audit("skip", guide: false)
         check(shot(w, "skip.png") > 0, "跳过截图")
         check(skip.firstUse == nil && AppStore().firstUse == nil && skip.notes.isEmpty, "点击跳过后重读不再提示")
@@ -482,6 +485,14 @@ enum WallInteractionChecks {
             tap(.composer)
             check((w.firstResponder as? NSTextView)?.string == "QA-draft", "退出后草稿保留")
             shot(w, "browse-after.png")
+            // 系统退出后 AppKit 可能还原出宽于屏幕的窗口，先让按钮回到可见区。
+            if let visible = w.screen?.visibleFrame, w.frame.width > visible.width {
+                w.setFrame(w.constrainFrameRect(NSRect(origin: visible.origin, size: NSSize(
+                    width: visible.width, height: min(w.frame.height, visible.height))), to: w.screen),
+                    display: true)
+                pump(0.6)
+            }
+            print("再次进入", w.frame, WallFrames.frames[.browse] as Any)
             toggle()
             if w.styleMask.contains(.fullScreen) {
                 store.fontScale = 1.3
@@ -489,10 +500,14 @@ enum WallInteractionChecks {
                 shot(w, "browse-large.png")
                 check(WallFrames.frames[.topArea]!.height <= 56, "放大全屏仍为单行")
                 if w.frame.width < 1180 {
+                    // AppKit 弹窗的外边距随 SDK 变化，用新出现的窗口和实际筛选结果判断。
+                    let existing = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
                     tap(.filters)
-                    if let panel = NSApp.windows.first(where: { $0.isVisible && $0 != w && $0.contentView?.bounds.width == 220 }) {
+                    if let panel = NSApp.windows.first(where: {
+                        $0.isVisible && !existing.contains($0.windowNumber) && $0.frame.width > 150
+                    }) {
                         check(shot(panel, "browse-types.png") > 0, "展开类型选择")
-                        click(panel, 70, 62)
+                        click(panel, 70, 70)
                         check(store.contentFilter == .text && !panel.isVisible, "收窄后仍可筛选")
                     } else { check(false, "类型选择未展开") }
                 }
