@@ -110,7 +110,7 @@ enum WallInteractionChecks {
             }
             rows.append(composer)
             let gaps = zip(rows, rows.dropFirst()).map { $1.minY - $0.maxY }
-            print(name, "gaps", gaps, "brand", brand, "composer", composer)
+            print(name, "gaps", gaps, "brand", brand, "rows", rows)
             check(gaps.allSatisfy { abs($0 - 16) <= 1 }, name + " 相邻区域间隔 16pt")
             check(rows.allSatisfy { abs($0.minX - composer.minX) <= 1 && abs($0.maxX - composer.maxX) <= 1 },
                   name + " 主列左右对齐")
@@ -372,10 +372,12 @@ enum WallInteractionChecks {
         Paths.overrideRoot = base.appendingPathComponent("skip")
         let skip = AppStore()
         w.appearance = NSAppearance(named: .aqua)
-        w.setContentSize(NSSize(width: 1100, height: 650))
         w.contentView = NSHostingView(rootView: WallView().environmentObject(skip))
+        // 更换 NSHostingView 会重算窗口初始尺寸，安装后再固定验收宽度。
+        w.setContentSize(NSSize(width: 1100, height: 650))
         pump(0.7)
         tap(.dismiss)
+        check(w.contentView?.bounds.width == 1100, "跳过场景窗口宽度")
         audit("skip", guide: false)
         check(shot(w, "skip.png") > 0, "跳过截图")
         check(skip.firstUse == nil && AppStore().firstUse == nil && skip.notes.isEmpty, "点击跳过后重读不再提示")
